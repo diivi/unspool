@@ -132,12 +132,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // Hide instead of close, so a Raycast hotkey brings it back instantly.
+        editor.adoptHeadingName()
         editor.saveNow()
         sender.orderOut(nil)
         return false
     }
 
-    func windowDidResignKey(_ notification: Notification) { editor.saveNow() }
+    func windowDidResignKey(_ notification: Notification) { editor.adoptHeadingName(); editor.saveNow() }
 
     // Full screen is for writing: the toolbar slides away with the menu bar.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {

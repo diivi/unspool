@@ -252,7 +252,7 @@ private final class WritingPane: SettingsPane {
         row("Focus", quiet)
         streaks = checkbox("Show my writing streak", #selector(toggleStreaks))
         row("", streaks)
-        _ = note("A quiet page has no word count or streak up top and no linked or similar notes under a journal note, and the bar under the page fades while you type (move the mouse to bring it back). Goals keep their own streaks either way.")
+        _ = note("A quiet page has no word count or streak up top and no linked or similar notes under a journal note. Goals keep their own streaks either way.")
     }
 
     override func refresh() {

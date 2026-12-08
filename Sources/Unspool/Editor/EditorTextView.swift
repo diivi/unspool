@@ -22,7 +22,7 @@ final class EditorTextView: NSTextView {
     var bottomPadding: CGFloat = 160 { didSet { updateInsets() } }
 
     var placeholder = "" { didSet { if string.isEmpty { needsDisplay = true }; updateNudge() } }
-    var placeholderFont = NSFont.systemFont(ofSize: 18) { didSet { if string.isEmpty { needsDisplay = true } } }
+    var placeholderFont = NSFont.systemFont(ofSize: 18) { didSet { if string.isEmpty { needsDisplay = true }; updateNudge() } }
     /// Smaller lines under the placeholder, for someone new ("Type @ to mention someone…").
     var placeholderHint = "" { didSet { if string.isEmpty { needsDisplay = true }; updateNudge() } }
 
@@ -79,6 +79,7 @@ final class EditorTextView: NSTextView {
         if textContainerInset != size { textContainerInset = size }
         invalidateTextContainerOrigin()
         needsDisplay = true
+        updateNudge()
     }
 
     override var textContainerOrigin: NSPoint {
@@ -111,6 +112,8 @@ final class EditorTextView: NSTextView {
     override func layout() {
         super.layout()
         keepDrawingSynchronous()
+        // The link sits under the drawn prompt, so it follows the font and margins as they settle.
+        if nudgeButton?.isHidden == false { updateNudge() }
     }
 
     override func didAddSubview(_ subview: NSView) {

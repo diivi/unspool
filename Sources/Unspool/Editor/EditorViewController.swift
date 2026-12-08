@@ -32,14 +32,14 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         showBar()
     }
 
-    /// Quiet page: the bar fades out while typing and comes back when the mouse moves.
+    /// The bar under the page fades out while you type and comes back when the mouse moves.
     func showBar() {
         guard let bar, bar.alphaValue < 1 else { return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; bar.animator().alphaValue = 1 }
     }
 
     private func fadeBarWhileTyping() {
-        guard Settings.quietPage, let bar, bar.alphaValue > 0 else { return }
+        guard let bar, bar.alphaValue > 0 else { return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.6; bar.animator().alphaValue = 0 }
     }
 
@@ -271,9 +271,9 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         NotificationCenter.default.addObserver(forName: Settings.quietChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyQuiet() }
         }
-        // Quiet page: the bar comes back when the mouse moves.
+        // The bar comes back when the mouse moves.
         NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
-            if let self, Settings.quietPage, e.window === self.view.window { self.showBar() }
+            if let self, e.window === self.view.window { self.showBar() }
             return e
         }
         applyFont()
@@ -370,6 +370,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     // MARK: Opening entries
 
     func open(_ meta: EntryMeta) {
+        if meta.url != entry.url { adoptHeadingName() }
         saveNow()
         guard let (front, body) = try? vault.load(meta.url) else { NSSound.beep(); return }
         entry = OpenEntry(url: meta.url, name: meta.name, kind: meta.kind, front: front, baselineWords: meta.wordCount)
@@ -380,6 +381,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     /// A fresh, unsaved entry, dated now (an empty unsaved one open now is simply replaced:
     /// it was never written to disk).
     func newEntry(kind: EntryKind = .journal, name: String? = nil) {
+        adoptHeadingName()
         saveNow()
         let base = name.map(Vault.sanitize) ?? Vault.defaultEntryName()
         entry = OpenEntry(url: nil, name: vault.uniqueName(base.isEmpty ? Vault.defaultEntryName() : base),
@@ -409,7 +411,8 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     func reloadFromDiskIfUnchanged() {
         guard let url = entry.url, !dirty else { return }
         guard let (front, body) = try? vault.load(url) else { return }
-        if body == DocumentCodec.markdown(from: textView.textStorage!) { entry.front = front; return }
+        // The file drops spaces at the very end (see Vault.save): that alone isn't a change.
+        if body == Vault.trimmingTrailingSpaces(DocumentCodec.markdown(from: textView.textStorage!)) { entry.front = front; return }
         let caret = textView.selectedRange()
         entry.front = front
         entry.baselineWords = TextStats.bodyWordCount(body)
@@ -584,6 +587,22 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         refreshFooter()
         model.indexDidChange()
         onEntryChanged?()
+    }
+
+    /// A journal note that starts with "# Lisbon trip" takes that heading as its name: its file
+    /// becomes "Lisbon trip.md" and [[links]] to it follow. Done when you leave the note, not
+    /// while you type, so the file isn't renamed on every keystroke.
+    func adoptHeadingName() {
+        guard entry.kind == .journal, let storage = textView.textStorage,
+              let title = Vault.leadingHeading(DocumentCodec.markdown(from: storage)) else { return }
+        var name = Vault.sanitize(title)
+        guard !name.isEmpty, name != entry.name else { return }
+        if name.lowercased() != entry.name.lowercased(), vault.isNameTaken(name) {
+            // Already "Lisbon trip 2" because another note has the name: leave it be.
+            if entry.name.hasPrefix(name + " "), Int(entry.name.dropFirst(name.count + 1)) != nil { return }
+            name = vault.uniqueName(name)
+        }
+        try? rename(nil, to: name)
     }
 
     private func rewriteLinksInEditor(from old: String, to new: String) {

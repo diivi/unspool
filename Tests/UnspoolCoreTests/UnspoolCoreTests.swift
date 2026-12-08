@@ -87,6 +87,25 @@ import Testing
         #expect(Vault.sanitize("x [[y]] | z #t") == "x ((y)) - z t")
     }
 
+    @Test func saveDropsSpacesAtTheEndOnly() throws {
+        let v = try tempVault()
+        let a = v.url(forName: "Trip", kind: .journal)
+        try v.save(url: a, kind: .journal, body: "line one  \nbooked [[Packing List]] \t ", front: nil)
+        #expect(try v.load(a).1 == "line one  \nbooked [[Packing List]]")
+        #expect(Vault.trimmingTrailingSpaces("a\n") == "a\n")
+        #expect(Vault.trimmingTrailingSpaces("   ") == "")
+    }
+
+    @Test func leadingHeadingNamesTheNote() {
+        #expect(Vault.leadingHeading("# Lisbon trip\nbooked it") == "Lisbon trip")
+        #expect(Vault.leadingHeading("\n\n  # Lisbon trip ##\n") == "Lisbon trip")
+        #expect(Vault.leadingHeading("## Lisbon trip") == nil)
+        #expect(Vault.leadingHeading("booked it\n# Lisbon trip") == nil)
+        #expect(Vault.leadingHeading("#travel plans") == nil)
+        #expect(Vault.leadingHeading("#  ") == nil)
+        #expect(Vault.leadingHeading("") == nil)
+    }
+
     @Test func saveScanRenameRewrite() throws {
         let v = try tempVault()
         let a = v.url(forName: "Alpha", kind: .journal)

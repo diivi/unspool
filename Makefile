@@ -11,7 +11,7 @@
 # one, a free Apple ID is enough). Without one the app is signed ad hoc and the desktop widgets are left out.
 
 APP_NAME  ?= Unspool
-VERSION   ?= 0.1
+VERSION   ?= 1.0
 BUILD_NUM := $(shell date +%s)
 BUNDLE_ID ?= in.divyansh.unspool
 SCHEME    ?= unspool

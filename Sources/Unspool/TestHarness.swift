@@ -364,7 +364,8 @@ enum TestHarness {
             tv.setFrameSize(mine)
             return "lines=\(lines) before=\(before) after=\(tv.frame.height) fit=\(fit)\(fit == before ? "" : "  WRONG")"
         case "insertsong":
-            main.editor.insertSong(Song(id: "0000000000000000000000", kind: "track", title: "the ride-", artist: "Lil Yachty"))
+            // A Spotify search, as when Spotify isn't connected: its cover comes from Apple's lookup, so the card has art.
+            main.editor.insertSong(Song.spotifySearch(title: "the ride-", artist: "Lil Yachty"))
             return "ok"
         case "savenow": main.editor.saveNow(); return "ok"
         case "scrolltop":

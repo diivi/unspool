@@ -78,12 +78,13 @@ final class BacklinksFooterView: NSView {
         summary.fontSize = 12
         summary.refresh()
         summary.toolTip = open ? "Hide" : "Show what links here and similar notes"
-        // The button pads its title; pull it left so the words line up with the note's text.
+        // The button pads its title; pull it left so the words line up with the note's text
+        // (measured: -1.5 puts its first letter on the same column as the page's).
         let holder = NSView()
         summary.translatesAutoresizingMaskIntoConstraints = false
         holder.addSubview(summary)
         NSLayoutConstraint.activate([
-            summary.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: -5),
+            summary.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: -1.5),
             summary.topAnchor.constraint(equalTo: holder.topAnchor),
             summary.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
             holder.trailingAnchor.constraint(equalTo: summary.trailingAnchor, constant: -5),

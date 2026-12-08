@@ -116,7 +116,7 @@ final class BottomBar: NSView {
         autocorrectButton.toolTip = "Fix typos as you type (⌥⌘;)"
         timerButton = TimerButton("15:00", leadingSymbol: "hourglass", target: nil, action: #selector(MainWindowController.toggleTimer(_:)))
         timerButton.toolTip = "Focus timer: click to start or stop, double-click to reset, scroll to change"
-        themeButton = BarButton("Light or dark", symbol: "moon", target: nil, action: #selector(MainWindowController.toggleTheme(_:)))
+        themeButton = BarButton("Light or dark (⇧⌘L)", symbol: "moon", target: nil, action: #selector(MainWindowController.toggleTheme(_:)))
         super.init(frame: .zero)
 
         let left = NSStackView(views: Self.interleave([sizeButton, fontButton, autocorrectButton]))

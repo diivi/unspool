@@ -219,6 +219,7 @@ public final class Vault {
         // Whole seconds, matching what the frontmatter can hold, so re-reading the
         // file gives back an identical index entry.
         let now = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970))
+        let body = Self.trimmingTrailingSpaces(body)
         var header = front ?? Frontmatter()
         if header.created == nil {
             let values = try? url.resourceValues(forKeys: [.creationDateKey])
@@ -230,6 +231,25 @@ public final class Vault {
         let meta = Self.makeMeta(url: url, kind: kind, body: body, created: header.created!, updated: now)
         upsert(meta)
         return (meta, header)
+    }
+
+    /// The note without spaces or tabs at its very end (the space left after a picked
+    /// [[link]] so you can keep typing shouldn't end up in the file). Lines inside are kept as typed.
+    public static func trimmingTrailingSpaces(_ body: String) -> String {
+        var end = body.endIndex
+        while end > body.startIndex, " \t".contains(body[body.index(before: end)]) { end = body.index(before: end) }
+        return String(body[..<end])
+    }
+
+    /// "Lisbon trip" when the note's first line is the heading "# Lisbon trip"; nil otherwise.
+    public static func leadingHeading(_ body: String) -> String? {
+        guard let first = body.split(separator: "\n", omittingEmptySubsequences: true)
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
+        let line = first.trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("# ") else { return nil }
+        var title = line.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        while title.hasSuffix("#") { title = String(title.dropLast()).trimmingCharacters(in: .whitespaces) }
+        return title.isEmpty ? nil : title
     }
 
     // MARK: Names
