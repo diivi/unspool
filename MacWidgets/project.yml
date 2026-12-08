@@ -1,0 +1,24 @@
+# The Mac desktop widgets, built by `make widgets` (xcodebuild, so App Intents metadata for ↻ is generated).
+# Signing and Info.plist values are filled in by the Makefile.
+name: UnspoolMacWidgets
+options:
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: NO
+    ENABLE_PREVIEWS: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ARCHS: arm64
+targets:
+  UnspoolWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: UnspoolMacWidgets.swift
+      - path: ../ios/Shared/WidgetData.swift
+    settings:
+      base:
+        PRODUCT_NAME: UnspoolWidgets
+        SWIFT_OPTIMIZATION_LEVEL: -Osize

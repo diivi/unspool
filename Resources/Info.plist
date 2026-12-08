@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>UnspoolAppGroup</key><string>__APP_GROUP__</string>
+	<key>CFBundleName</key>
+	<string>__APP_NAME__</string>
+	<key>CFBundleDisplayName</key>
+	<string>__APP_NAME__</string>
+	<key>CFBundleExecutable</key>
+	<string>__APP_NAME__</string>
+	<key>CFBundleIdentifier</key>
+	<string>__BUNDLE_ID__</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>SUFeedURL</key>
+	<string>__FEED_URL__</string>
+	<key>SUPublicEDKey</key>
+	<string>z2WPpNkr2+8kurRZDE6T1sx5B0tjOmQYeDL+wE46Usg=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticTermination</key>
+	<false/>
+	<key>NSHumanReadableCopyright</key>
+	<string>A personal freewriting journal.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Memories shows photos from an entry's day so you can add them to it.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Memories shows events from an entry's day so you can add them to it.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Memories shows events from an entry's day so you can add them to it.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>__APP_NAME__ adds where you are to a note when you choose Where I Am.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>__APP_NAME__ adds where you are to a note when you choose Where I Am.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>What's Playing asks your browser which tab is playing, and Spotify which song, so the card links to exactly that.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>__BUNDLE_ID__</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>__SCHEME__</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

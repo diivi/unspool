@@ -1,0 +1,110 @@
+# The iPhone and iPad app. Generate the Xcode project with:  cd ios && xcodegen
+# Shares UnspoolCore (Sources/UnspoolCore) with the Mac app through the package at the repo root.
+name: Unspool
+options:
+  bundleIdPrefix: in.divyansh
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  UnspoolPackage:
+    path: ..
+settings:
+  base:
+    DEVELOPMENT_TEAM: SWG5BUS6B4
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_PREVIEWS: NO
+    SWIFT_STRICT_CONCURRENCY: minimal
+targets:
+  Unspool:
+    type: application
+    platform: iOS
+    sources:
+      - path: Unspool
+      - path: Shared
+    dependencies:
+      - package: UnspoolPackage
+        product: UnspoolCore
+      - target: UnspoolWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: in.divyansh.unspool
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: Unspool/Info.plist
+      properties:
+        CFBundleDisplayName: Unspool
+        # To tell whether Spotify is installed, for songs Apple's suggestions say were played there.
+        LSApplicationQueriesSchemes: [spotify]
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+        # The journal folder shows up as "Unspool" in iCloud Drive (Files on iPhone, Finder on Mac).
+        NSUbiquitousContainers:
+          iCloud.in.divyansh.unspool:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Unspool
+            NSUbiquitousContainerSupportedFolderLevels: Any
+        CFBundleURLTypes:
+          - CFBundleURLName: in.divyansh.unspool
+            CFBundleURLSchemes: [unspool]
+        # Lets iOS's journaling-suggestion notifications open Unspool (Settings ▸ Notifications ▸ Journaling Suggestions).
+        JSNotificationURLFormat: "unspool://journaling-suggestion/?suggestion-identifier={journaling-suggestion-id}"
+        NSUserActivityTypes: [in.divyansh.unspool.entry]
+        NSFaceIDUsageDescription: Unspool uses Face ID to keep your journal private.
+        NSPhotoLibraryUsageDescription: Shows the day's photos and places in Memories, so you can add them to an entry.
+        NSCameraUsageDescription: Take a photo for an entry.
+        NSMicrophoneUsageDescription: Record a voice entry.
+        NSSpeechRecognitionUsageDescription: Turns voice entries into text, on your iPhone.
+        NSCalendarsFullAccessUsageDescription: Shows the day's events in Memories.
+        NSHealthShareUsageDescription: Shows the moods you've logged in Health next to your entries.
+        NSHealthUpdateUsageDescription: Saves the mood you pick in Unspool to Apple Health.
+        NSLocationWhenInUseUsageDescription: Adds where you are to an entry when you ask.
+    entitlements:
+      path: Unspool/Unspool.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.in.divyansh.unspool]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.in.divyansh.unspool]
+        com.apple.developer.icloud-services: [CloudDocuments]
+        com.apple.developer.journal.allow: [suggestions]
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups: [group.in.divyansh.unspool]
+  UnspoolWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: in.divyansh.unspool.widgets
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Unspool
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widgets/UnspoolWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.in.divyansh.unspool]
+schemes:
+  Unspool:
+    build:
+      targets:
+        Unspool: all
+        UnspoolWidgets: all
+    run:
+      config: Debug

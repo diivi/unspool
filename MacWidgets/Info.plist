@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>UnspoolAppGroup</key><string>__APP_GROUP__</string>
+	<key>CFBundleDisplayName</key><string>__APP_NAME__</string>
+	<key>CFBundleName</key><string>UnspoolWidgets</string>
+	<key>CFBundleExecutable</key><string>UnspoolWidgets</string>
+	<key>CFBundleIdentifier</key><string>__BUNDLE_ID__.widgets</string>
+	<key>CFBundlePackageType</key><string>XPC!</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__BUILD__</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>DTPlatformName</key><string>macosx</string>
+	<key>DTPlatformVersion</key><string>__SDK_VERSION__</string>
+	<key>DTSDKName</key><string>macosx__SDK_VERSION__</string>
+	<key>DTSDKBuild</key><string>__SDK_BUILD__</string>
+	<key>DTPlatformBuild</key><string>__SDK_BUILD__</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
+	</dict>
+</dict>
+</plist>
