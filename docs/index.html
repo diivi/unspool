@@ -12,20 +12,21 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.png">
 <style>
-  :root { --bg: #161616; --ink: #ededed; --dim: #9a9a9a; --faint: #5c5c5c; --line: #2a2a2a; }
+  :root { --bg: #111311; --ink: #ededed; --dim: #9a9a9a; --faint: #5c5c5c; --line: #2a2a2a; }
   * { box-sizing: border-box; }
   html { background: var(--bg); color: var(--ink); }
+  body { background: radial-gradient(ellipse 80% 60% at 50% 30%, #1c1d1c 0%, var(--bg) 70%) no-repeat; }
   body { margin: 0; font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
   .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
 
-  header { position: relative; min-height: 80vh; display: grid; place-items: center; overflow: hidden; }
-  #thread { position: absolute; inset: 0; width: 100%; height: 100%; }
+  header { position: relative; min-height: 640px; height: 86vh; max-height: 820px; display: grid; place-items: center; overflow: hidden; }
+  #thread { position: absolute; inset: 0; width: 100%; height: 100%; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
   .hero { position: relative; text-align: center; padding: 80px 24px; }
-  .hero img { width: 88px; height: 88px; }
-  h1 { font-family: ui-serif, "New York", Georgia, serif; font-weight: 500; font-size: clamp(44px, 8vw, 76px); letter-spacing: -0.02em; margin: 14px 0 6px; }
+  .hero img { width: 96px; height: 96px; filter: drop-shadow(0 12px 30px rgba(0,0,0,.6)); }
+  h1 { font-weight: 700; font-size: clamp(48px, 8vw, 80px); letter-spacing: -0.035em; margin: 20px 0 14px; line-height: 1; }
   .tag { color: var(--dim); font-size: 20px; margin: 0 0 34px; }
-  .dl { display: inline-flex; align-items: center; gap: 10px; background: var(--ink); color: #111; text-decoration: none;
+  .dl { box-shadow: 0 10px 30px rgba(0,0,0,.4); display: inline-flex; align-items: center; gap: 10px; background: var(--ink); color: #111; text-decoration: none;
         padding: 14px 26px; border-radius: 999px; font-weight: 600; font-size: 17px; transition: transform .15s; }
   .dl:hover { transform: translateY(-1px); }
   .dl svg { width: 18px; height: 18px; }
@@ -43,13 +44,16 @@
   button:hover { border-color: #777; }
   .thanks { color: var(--dim); font-size: 15px; }
 
-  section { padding: 70px 0; }
-  .film { width: 100%; border-radius: 14px; display: block; background: #000; box-shadow: 0 30px 80px rgba(0,0,0,.5); }
+  section { padding: 40px 0 70px; }
+  .film { width: 100%; display: block; background: var(--bg);
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent);
+    -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-composite: intersect; }
+  .filmbox { margin: 0 -24px; }
   .filmbox { position: relative; }
-  .sound { position: absolute; right: 14px; bottom: 14px; background: rgba(0,0,0,.55); border: 0; color: #fff; padding: 7px 14px; font-size: 13px; backdrop-filter: blur(8px); }
+  .sound { position: absolute; right: 9%; bottom: 11%; background: rgba(0,0,0,.55); border: 0; color: #fff; padding: 7px 14px; font-size: 13px; backdrop-filter: blur(8px); }
   .shot { width: 100%; display: block; }
-  h2 { font-family: ui-serif, "New York", Georgia, serif; font-weight: 500; font-size: 32px; text-align: center; margin: 0 0 40px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 34px 26px; }
+  h2 { font-weight: 700; letter-spacing: -0.02em; font-size: 30px; text-align: center; margin: 0 0 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
   .grid figure { margin: 0; }
   .grid img { width: 100%; border-radius: 10px; display: block; border: 1px solid var(--line); }
   .grid figcaption { color: var(--dim); font-size: 15px; margin-top: 10px; }
@@ -64,7 +68,7 @@
   <canvas id="thread" aria-hidden="true"></canvas>
   <div class="hero">
     <img src="icon.png" alt="">
-    <h1>Unspool</h1>
+    <h1>unspool</h1>
     <p class="tag">A journal that stays out of your way.</p>
     <a class="dl" href="https://github.com/diivi/unspool/releases/latest/download/Unspool-1.0.dmg">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg>
