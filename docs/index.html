@@ -20,9 +20,8 @@
   a { color: inherit; }
   .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
 
-  header { max-width: 1240px; margin: 0 auto; padding-top: 90px !important; padding-bottom: 30px !important; display: grid; grid-template-columns: 5fr 7fr; align-items: center; gap: 24px; padding: 0 32px; }
-  .peek { width: 118%; display: block; margin-right: -18%; }
-  @media (max-width: 860px) { header { grid-template-columns: 1fr; height: auto; padding: 60px 16px 0; } .peek { width: 100%; margin: 0; } .hero { text-align: center; } }
+  header { max-width: 1340px; margin: 0 auto; padding-top: 90px !important; padding-bottom: 30px !important; display: grid; grid-template-columns: 4fr 8fr; align-items: center; gap: 24px; padding: 0 32px; }
+  @media (max-width: 860px) { header { grid-template-columns: 1fr; height: auto; padding: 60px 16px 0; } body header .filmbox { margin: 0 -16px; } .hero { text-align: center; } }
   .hero { padding: 40px 0; }
   .hero img { width: 96px; height: 96px; filter: drop-shadow(0 12px 30px rgba(0,0,0,.6)); }
   h1 { font-weight: 700; font-size: clamp(48px, 8vw, 80px); letter-spacing: -0.035em; margin: 20px 0 14px; line-height: 1; }
@@ -49,7 +48,7 @@
   .film { width: 100%; display: block; background: var(--bg);
     -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent);
     -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-composite: intersect; }
-  .filmbox { margin: 0 -24px; }
+  header .filmbox { margin-right: -60px; }
   .filmbox { position: relative; }
   .sound { position: absolute; right: 9%; bottom: 11%; background: rgba(0,0,0,.55); border: 0; color: #fff; padding: 7px 14px; font-size: 13px; backdrop-filter: blur(8px); }
   .shot { width: 100%; display: block; }
@@ -57,7 +56,10 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
   .grid figure { margin: 0; }
   .grid img { width: 100%; aspect-ratio: 560 / 315; object-fit: contain; border-radius: 10px; display: block; border: 1px solid var(--line); }
-  .grid img.bare { border-color: transparent; }
+  .pair { grid-column: 1 / -1; display: flex; gap: 26px; }
+  .pair img { aspect-ratio: auto; height: auto; border-color: transparent; }
+  .pair figure { min-width: 0; }
+  @media (max-width: 700px) { .pair { flex-direction: column; } .pair figure { flex: none !important; } }
   .grid figcaption { color: var(--dim); font-size: 15px; margin-top: 10px; }
   .grid b { color: var(--ink); font-weight: 600; }
   .quiet { text-align: center; color: var(--dim); max-width: 560px; margin: 0 auto; }
@@ -85,15 +87,15 @@
       </div>
     </form>
   </div>
-  <img class="peek" src="hero.png" alt="A note in Unspool with a tag, a link, a place, a song and a web card">
+  <div class="filmbox">
+    <video class="film" src="showreel.mp4" poster="showreel.jpg" autoplay muted loop playsinline></video>
+    <button class="sound" id="sound">Sound on</button>
+  </div>
 </header>
 
 <main class="wrap">
   <section>
-    <div class="filmbox">
-      <video class="film" src="showreel.mp4" poster="showreel.jpg" autoplay muted loop playsinline></video>
-      <button class="sound" id="sound">Sound on</button>
-    </div>
+    <img class="shot" src="hero.png" alt="A note in Unspool with a tag, a link, a place, a song and a web card">
   </section>
 
 
@@ -106,8 +108,10 @@
       <figure><img src="people.gif" alt="" loading="lazy"><figcaption><b>@mention</b> people.</figcaption></figure>
       <figure><img src="search.gif" alt="" loading="lazy"><figcaption><b>⌘K</b> finds anything.</figcaption></figure>
       <figure><img src="paste.gif" alt="" loading="lazy"><figcaption><b>Paste a link,</b> get a card.</figcaption></figure>
-      <figure><img class="bare" src="goals.gif" alt="" loading="lazy"><figcaption><b>Goals,</b> ticked off in your notes.</figcaption></figure>
-      <figure><img class="bare" src="chart.gif" alt="" loading="lazy"><figcaption><b>Every day you wrote,</b> at a glance.</figcaption></figure>
+      <div class="pair">
+        <figure style="flex: 2314 0 0"><img src="goals.gif" alt="" loading="lazy"><figcaption><b>Goals,</b> ticked off in your notes.</figcaption></figure>
+        <figure style="flex: 2146 0 0"><img src="chart.gif" alt="" loading="lazy"><figcaption><b>Every day you wrote,</b> at a glance.</figcaption></figure>
+      </div>
     </div>
   </section>
 
