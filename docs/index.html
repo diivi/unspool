@@ -50,7 +50,13 @@
     -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-composite: intersect; }
   header .filmbox { margin-right: -60px; }
   .filmbox { position: relative; }
-  .sound { position: absolute; right: 9%; bottom: 11%; background: rgba(0,0,0,.55); border: 0; color: #fff; padding: 7px 14px; font-size: 13px; backdrop-filter: blur(8px); }
+  .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 12px;
+          background: rgba(20,20,20,.55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: #fff;
+          border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 10px 22px 10px 10px; font-size: 15px; font-weight: 600; white-space: nowrap;
+          box-shadow: 0 12px 40px rgba(0,0,0,.5); transition: transform .2s, background .2s; }
+  .play:hover { transform: translate(-50%, -50%) scale(1.04); background: rgba(40,40,40,.7); border-color: rgba(255,255,255,.3); }
+  .play svg { width: 22px; height: 22px; padding: 11px; box-sizing: content-box; background: #ededed; color: #111; border-radius: 50%; }
+  .playing .play { display: none; }
   .shot { width: 100%; display: block; }
   h2 { font-weight: 700; letter-spacing: -0.02em; font-size: 30px; text-align: center; margin: 0 0 40px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
@@ -88,8 +94,8 @@
     </form>
   </div>
   <div class="filmbox">
-    <video class="film" src="showreel.mp4" poster="showreel.jpg" autoplay muted loop playsinline></video>
-    <button class="sound" id="sound">Sound on</button>
+    <video class="film" src="showreel.mp4" poster="showreel.jpg" preload="none" playsinline></video>
+    <button class="play" id="play" aria-label="Play the film"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg><span>Watch the film · 28 s</span></button>
   </div>
 </header>
 
@@ -107,7 +113,7 @@
       <figure><img src="links.gif" alt="" loading="lazy"><figcaption><b>[[Link]]</b> your notes.</figcaption></figure>
       <figure><img src="people.gif" alt="" loading="lazy"><figcaption><b>@mention</b> people.</figcaption></figure>
       <figure><img src="search.gif" alt="" loading="lazy"><figcaption><b>⌘K</b> finds anything.</figcaption></figure>
-      <figure><img src="paste.gif" alt="" loading="lazy"><figcaption><b>Paste a link,</b> get a card.</figcaption></figure>
+      <figure><img src="song.gif" alt="" loading="lazy"><figcaption><b>Add what's on repeat,</b> cover and all.</figcaption></figure>
       <div class="pair">
         <figure style="flex: 2314 0 0"><img src="goals.gif" alt="" loading="lazy"><figcaption><b>Goals,</b> ticked off in your notes.</figcaption></figure>
         <figure style="flex: 2146 0 0"><img src="chart.gif" alt="" loading="lazy"><figcaption><b>Every day you wrote,</b> at a glance.</figcaption></figure>
@@ -143,13 +149,12 @@ if (FORM_ACTION && EMAIL_ENTRY) {
   });
 }
 
-// ---- sound toggle ----
-const film = document.querySelector(".film"), sound = document.getElementById("sound");
-sound.addEventListener("click", () => {
-  film.muted = !film.muted;
-  if (!film.muted) { film.currentTime = 0; film.play(); }
-  sound.textContent = film.muted ? "Sound on" : "Sound off";
+// ---- the film: plays with sound on request ----
+const film = document.querySelector(".film"), box = film.parentElement;
+document.getElementById("play").addEventListener("click", () => {
+  box.classList.add("playing"); film.controls = true; film.play();
 });
+film.addEventListener("ended", () => { box.classList.remove("playing"); film.controls = false; film.load(); });
 
 </script>
 </body>
