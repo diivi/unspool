@@ -2,7 +2,7 @@
 
 A quiet journal for the Mac. Your notes are plain Markdown files in a folder you choose.
 
-![A note in Unspool](docs/hero.png)
+![A note in Unspool](docs/day.png)
 
 **[Download for Mac](https://github.com/diivi/unspool/releases/latest)** · free · macOS 15+, Apple silicon
 
