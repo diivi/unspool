@@ -143,10 +143,18 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
                 s.addAttributes([.foregroundColor: Theme.tag, .unspoolTag: tag.key, .font: small,
                                  .baselineOffset: ((font.capHeight - small.capHeight) / 2).rounded()], range: whole)
                 s.addAttribute(.foregroundColor, value: Theme.tag.withAlphaComponent(0.5), range: NSRange(location: at, length: 1))
-                // Widen the spaces on either side so the capsule has room and "#a #b" stays two capsules.
-                let room = (font.pointSize * 0.8).rounded()
-                for i in [at - 1, NSMaxRange(whole)] where i >= 0 && i < ns.length && ns.character(at: i) == 32 {
-                    s.addAttribute(.kern, value: room, range: NSRange(location: i, length: 1))
+                // Widen the spaces on either side so the capsule has room: next to a word, just enough
+                // that the gap past the capsule reads like a normal space; between two tags, enough
+                // that "#a #b" stays two capsules.
+                let beside = (font.pointSize * 0.55).rounded(), between = (font.pointSize * 0.8).rounded()
+                let before = at - 1, after = NSMaxRange(whole)
+                if before >= 0, before < ns.length, ns.character(at: before) == 32 {
+                    let tagBefore = before > 0 && s.attribute(.unspoolTag, at: before - 1, effectiveRange: nil) != nil
+                    s.addAttribute(.kern, value: tagBefore ? between : beside, range: NSRange(location: before, length: 1))
+                }
+                if after < ns.length, ns.character(at: after) == 32 {
+                    let tagAfter = after + 1 < ns.length && ns.character(at: after + 1) == 35
+                    s.addAttribute(.kern, value: tagAfter ? between : beside, range: NSRange(location: after, length: 1))
                 }
             }
         }
