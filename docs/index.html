@@ -61,11 +61,7 @@
   h2 { font-weight: 700; letter-spacing: -0.02em; font-size: 30px; text-align: center; margin: 0 0 40px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
   .grid figure { margin: 0; }
-  .grid img { width: 100%; aspect-ratio: 560 / 315; object-fit: contain; border-radius: 10px; display: block; border: 1px solid var(--line); }
-  .pair { grid-column: 1 / -1; display: flex; gap: 26px; }
-  .pair img { aspect-ratio: auto; height: auto; border-color: transparent; }
-  .pair figure { min-width: 0; }
-  @media (max-width: 700px) { .pair { flex-direction: column; } .pair figure { flex: none !important; } }
+  .grid img, .grid video { width: 100%; aspect-ratio: 560 / 315; object-fit: contain; border-radius: 10px; display: block; border: 1px solid var(--line); }
   .grid figcaption { color: var(--dim); font-size: 15px; margin-top: 10px; }
   .grid b { color: var(--ink); font-weight: 600; }
   .quiet { text-align: center; color: var(--dim); max-width: 560px; margin: 0 auto; }
@@ -116,10 +112,8 @@
       <figure><img src="photo.gif" alt="" loading="lazy"><figcaption><b>Photos</b> go right in the note. Paste or drag.</figcaption></figure>
       <figure><img src="paste.gif" alt="" loading="lazy"><figcaption><b>Paste a link,</b> get a card.</figcaption></figure>
       <figure><img src="song.gif" alt="" loading="lazy"><figcaption><b>Add what's on repeat,</b> cover and all.</figcaption></figure>
-      <div class="pair">
-        <figure style="flex: 2314 0 0"><img src="goals.gif" alt="" loading="lazy"><figcaption><b>Goals,</b> ticked off in your notes.</figcaption></figure>
-        <figure style="flex: 2146 0 0"><img src="chart.gif" alt="" loading="lazy"><figcaption><b>Every day you wrote,</b> at a glance.</figcaption></figure>
-      </div>
+      <figure><video src="habit.mp4" poster="habit.jpg" autoplay muted loop playsinline></video><figcaption><b>Habits</b> tick themselves: write <b>#gym</b> and today counts.</figcaption></figure>
+      <figure><video src="weight.mp4" poster="weight.jpg" autoplay muted loop playsinline></video><figcaption><b>Goals with numbers</b> draw a line: <b>#weight 69.4 kg</b>.</figcaption></figure>
     </div>
   </section>
 

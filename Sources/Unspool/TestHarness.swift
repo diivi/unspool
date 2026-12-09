@@ -318,6 +318,11 @@ enum TestHarness {
             }
             return "ok"
         case "dopaste": main.editor.textView.paste(nil); return "ok"
+        case "winframes":
+            // "n x y w h" per visible window (screen points, origin bottom left), numbered as snapall names them.
+            return NSApp.windows.enumerated().filter { $0.element.isVisible }.map { n, w in
+                "\(n) \(Int(w.frame.minX)) \(Int(w.frame.minY)) \(Int(w.frame.width)) \(Int(w.frame.height))"
+            }.joined(separator: ";")
         case let c where c.hasPrefix("pasteimage "):
             // Pastes an image file as ⌘V would, through a private pasteboard so the real clipboard is untouched.
             let pb = NSPasteboard(name: NSPasteboard.Name("unspool-harness-\(UUID().uuidString)"))
