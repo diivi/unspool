@@ -57,7 +57,7 @@
   .play:hover { transform: translate(-50%, -50%) scale(1.04); background: rgba(40,40,40,.7); border-color: rgba(255,255,255,.3); }
   .play svg { width: 22px; height: 22px; padding: 11px; box-sizing: content-box; background: #ededed; color: #111; border-radius: 50%; }
   .playing .play { display: none; }
-  .shot { width: 100%; display: block; margin: -3.8% 0; }
+  .shot { width: 100%; height: auto; display: block; margin: -3.8% 0; }
   h2 { font-weight: 700; letter-spacing: -0.02em; font-size: 30px; text-align: center; margin: 0 0 40px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
   .grid figure { margin: 0; }
@@ -97,7 +97,7 @@
 
 <main class="wrap">
   <section>
-    <img class="shot" src="day.png" alt="A day in Lisbon in Unspool: a mention, a link, tags, a place, a photo, a song and a web card">
+    <img class="shot" src="day.webp" width="1600" height="1274" decoding="async" alt="A day in Lisbon in Unspool: a mention, a link, tags, a place, a photo, a song and a web card">
   </section>
 
 
@@ -112,13 +112,13 @@
       <figure><img src="photo.gif" alt="" loading="lazy"><figcaption><b>Photos</b> go right in the note. Paste or drag.</figcaption></figure>
       <figure><img src="paste.gif" alt="" loading="lazy"><figcaption><b>Paste a link,</b> get a card.</figcaption></figure>
       <figure><img src="song.gif" alt="" loading="lazy"><figcaption><b>Add what's on repeat,</b> cover and all.</figcaption></figure>
-      <figure><video src="habit.mp4" poster="habit.jpg" autoplay muted loop playsinline></video><figcaption><b>Habits</b> tick themselves: write <b>#gym</b> and today counts.</figcaption></figure>
-      <figure><video src="weight.mp4" poster="weight.jpg" autoplay muted loop playsinline></video><figcaption><b>Goals with numbers</b> draw a line: <b>#weight 69.4 kg</b>.</figcaption></figure>
+      <figure><video data-src="habit.mp4" poster="habit.jpg" preload="none" muted loop playsinline></video><figcaption><b>Habits</b> tick themselves: write <b>#gym</b> and today counts.</figcaption></figure>
+      <figure><video data-src="weight.mp4" poster="weight.jpg" preload="none" muted loop playsinline></video><figcaption><b>Goals with numbers</b> draw a line: <b>#weight 69.4 kg</b>.</figcaption></figure>
     </div>
   </section>
 
   <section>
-    <img class="shot" src="app.png" alt="The sidebar with tags, people and linked notes">
+    <img class="shot" src="app.webp" width="1600" height="1228" loading="lazy" decoding="async" alt="The sidebar with tags, people and linked notes">
   </section>
 
   <section>
@@ -144,6 +144,14 @@ if (FORM_ACTION && EMAIL_ENTRY) {
     form.innerHTML = '<p class="thanks">Thanks. You\'ll hear from me when there\'s something worth saying.</p>';
   });
 }
+
+// ---- feature clips: fetched and played only while on screen ----
+const seen = new IntersectionObserver((items) => {
+  for (const { target: v, isIntersecting } of items) {
+    if (isIntersecting) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); } else v.pause();
+  }
+}, { rootMargin: "200px" });
+document.querySelectorAll("video[data-src]").forEach((v) => seen.observe(v));
 
 // ---- the film: plays with sound on request ----
 const film = document.querySelector(".film"), box = film.parentElement;
