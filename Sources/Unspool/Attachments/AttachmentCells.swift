@@ -56,9 +56,10 @@ final class ImageAttachmentCell: NSTextAttachmentCell {
     required init(coder: NSCoder) { fatalError() }
 
     private func displaySize(maxWidth: CGFloat) -> NSSize {
-        // Full Width: as wide as the column allows (still never upscaled); otherwise its own `|width`.
-        let full = MainActor.assumeIsolated { Settings.cardLayout } == "full"
-        let requested = full ? naturalWidth : (attachment as? UnspoolAttachment)?.width ?? naturalWidth
+        // Full Width: as wide as the column allows (still never upscaled); otherwise its own `|width`,
+        // or, without one, the cards' width, so pictures and cards make one column.
+        let (layout, cards) = MainActor.assumeIsolated { (Settings.cardLayout, Settings.cardWidth) }
+        let requested = layout == "full" ? naturalWidth : (attachment as? UnspoolAttachment)?.width ?? min(naturalWidth, cards)
         var w = min(requested, naturalWidth, maxWidth)
         var h = w * pixelSize.height / pixelSize.width
         if h > Self.maxHeight, !isPage { h = Self.maxHeight; w = h * pixelSize.width / pixelSize.height }
