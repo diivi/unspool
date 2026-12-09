@@ -318,6 +318,14 @@ enum TestHarness {
             }
             return "ok"
         case "dopaste": main.editor.textView.paste(nil); return "ok"
+        case let c where c.hasPrefix("pasteimage "):
+            // Pastes an image file as ⌘V would, through a private pasteboard so the real clipboard is untouched.
+            let pb = NSPasteboard(name: NSPasteboard.Name("unspool-harness-\(UUID().uuidString)"))
+            pb.clearContents()
+            pb.writeObjects([URL(fileURLWithPath: String(c.dropFirst(11))) as NSURL])
+            let ok = main.editor.importPasteboard(pb, at: main.editor.textView.selectedRange().location)
+            pb.releaseGlobally()
+            return ok ? "ok" : "failed"
         case "selected":
             let tv = main.editor.textView!
             return "[" + (tv.string as NSString).substring(with: tv.selectedRange()) + "] at \(tv.selectedRange().location)"
