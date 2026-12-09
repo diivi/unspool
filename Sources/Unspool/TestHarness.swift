@@ -318,6 +318,11 @@ enum TestHarness {
             }
             return "ok"
         case "dopaste": main.editor.textView.paste(nil); return "ok"
+        case "togglefooter":
+            // Opens or closes the "N linked · N similar" list under the note, as clicking its summary does.
+            guard let footer = main.editor.view.firstSubview(of: BacklinksFooterView.self) else { return "no footer" }
+            footer.perform(NSSelectorFromString("toggle:"), with: nil)
+            return "ok \(Settings.footerOpen)"
         case "winframes":
             // "n x y w h" per visible window (screen points, origin bottom left), numbered as snapall names them.
             return NSApp.windows.enumerated().filter { $0.element.isVisible }.map { n, w in

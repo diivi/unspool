@@ -45,18 +45,19 @@
   .thanks { color: var(--dim); font-size: 15px; }
 
   section { padding: 36px 0; }
-  .film { width: 100%; display: block; background: var(--bg);
-    -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent);
-    -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(transparent, #000 9%, #000 91%, transparent); mask-composite: intersect; }
-  header .filmbox { margin-right: -60px; }
+  .film { width: 100%; display: block; background: var(--bg); border-radius: 14px; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+  header .filmbox { margin-right: 0; }
   .filmbox { position: relative; }
-  .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 12px;
+  .play { position: absolute; right: 3%; bottom: 5%; display: flex; align-items: center; gap: 12px;
           background: rgba(20,20,20,.55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: #fff;
           border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: 10px 22px 10px 10px; font-size: 15px; font-weight: 600; white-space: nowrap;
           box-shadow: 0 12px 40px rgba(0,0,0,.5); transition: transform .2s, background .2s; }
-  .play:hover { transform: translate(-50%, -50%) scale(1.04); background: rgba(40,40,40,.7); border-color: rgba(255,255,255,.3); }
+  .play:hover { transform: scale(1.04); background: rgba(40,40,40,.7); border-color: rgba(255,255,255,.3); }
   .play svg { width: 22px; height: 22px; padding: 11px; box-sizing: content-box; background: #ededed; color: #111; border-radius: 50%; }
   .playing .play { display: none; }
+  .play span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .play { padding: 8px; }
+  .filmbox:not(.playing) .film { cursor: pointer; }
   .shot { width: 100%; height: auto; display: block; margin: -3.8% 0; }
   h2 { font-weight: 700; letter-spacing: -0.02em; font-size: 30px; text-align: center; margin: 0 0 40px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 34px 26px; }
@@ -155,9 +156,9 @@ document.querySelectorAll("video[data-src]").forEach((v) => seen.observe(v));
 
 // ---- the film: plays with sound on request ----
 const film = document.querySelector(".film"), box = film.parentElement;
-document.getElementById("play").addEventListener("click", () => {
-  box.classList.add("playing"); film.controls = true; film.play();
-});
+const start = () => { if (box.classList.contains("playing")) return; box.classList.add("playing"); film.controls = true; film.play(); };
+document.getElementById("play").addEventListener("click", start);
+film.addEventListener("click", start);
 film.addEventListener("ended", () => { box.classList.remove("playing"); film.controls = false; film.load(); });
 
 </script>
