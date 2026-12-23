@@ -25,6 +25,10 @@ public struct EntryMeta: Sendable, Equatable {
     public var goal: String?
     /// Values logged after tags, `#weight 72.4 kg`: tag key → value (the last one in the note).
     public var measures: [String: Measure] = [:]
+    /// Pinned to the top of the list (`pinned: true` in the frontmatter).
+    public var pinned = false
+    /// What's in it, for the list's filter: photos, videos, audio, pdfs, places, songs, moods.
+    public var contents: Set<String> = []
 
     public var name: String { Vault.displayName(url.deletingPathExtension().lastPathComponent) }
     public var key: String { LinkParser.key(name) }
@@ -156,10 +160,10 @@ public final class Vault {
         let fileModified = values?.contentModificationDate ?? fileCreated
         return makeMeta(url: url, kind: kind, body: body,
                         created: front?.created ?? fileCreated,
-                        updated: front?.updated ?? fileModified)
+                        updated: front?.updated ?? fileModified, pinned: front?.isPinned ?? false)
     }
 
-    public static func makeMeta(url: URL, kind: EntryKind, body: String, created: Date, updated: Date) -> EntryMeta {
+    public static func makeMeta(url: URL, kind: EntryKind, body: String, created: Date, updated: Date, pinned: Bool = false) -> EntryMeta {
         var links = Set<String>()
         var embeds = Set<String>()
         for l in LinkParser.links(in: body) {
@@ -170,13 +174,52 @@ public final class Vault {
                              tags: TagParser.tags(inBody: body), preview: TextStats.preview(body, skipping: Vault.displayName(url.deletingPathExtension().lastPathComponent)),
                              goal: kind == .habit ? HabitGoal.line(in: body) : nil)
         if kind == .journal { meta.measures = Measures.values(inBody: body) }
+        meta.pinned = pinned
+        meta.contents = contents(body: body, embeds: embeds, tags: meta.tags)
         return meta
+    }
+
+    public static let contentKinds: [(key: String, title: String)] = [
+        ("photos", "Photos"), ("videos", "Videos"), ("audio", "Audio"), ("pdfs", "PDFs"),
+        ("places", "Places"), ("songs", "Songs"), ("moods", "Moods"),
+    ]
+
+    static func contents(body: String, embeds: Set<String>, tags: Set<String>) -> Set<String> {
+        var out = Set<String>()
+        for name in embeds {
+            switch (name as NSString).pathExtension.lowercased() {
+            case "png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp": out.insert("photos")
+            case "mov", "mp4", "m4v", "3gp": out.insert("videos")
+            case "m4a", "mp3", "wav", "aac", "caf", "aif", "aiff", "flac": out.insert("audio")
+            case "pdf": out.insert("pdfs")
+            default: break
+            }
+        }
+        if body.contains("📍"), !Place.lines(in: body).isEmpty { out.insert("places") }
+        if body.contains("🎵"), !Song.lines(in: body).isEmpty { out.insert("songs") }
+        if tags.contains(where: { TagParser.key($0).hasPrefix("mood") }) { out.insert("moods") }
+        return out
     }
 
     /// `![[x]]` is an attachment when x has a file extension other than .md.
     public static func isAttachmentName(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return !ext.isEmpty && ext != "md"
+    }
+
+    /// Pins or unpins a note: `pinned: true` in its frontmatter. Its `updated` stays as it was.
+    @discardableResult
+    public func setPinned(_ pinned: Bool, at url: URL) throws -> EntryMeta? {
+        guard var meta = entry(at: url) else { return nil }
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let (front, body) = FrontmatterCodec.split(text)
+        var header = front ?? Frontmatter(created: meta.created, updated: meta.updated)
+        guard header.isPinned != pinned else { return meta }
+        header.isPinned = pinned
+        try FrontmatterCodec.join(header, body: body).write(to: url, atomically: true, encoding: .utf8)
+        meta.pinned = pinned
+        upsert(meta)
+        return meta
     }
 
     public func upsert(_ meta: EntryMeta) {
@@ -228,7 +271,7 @@ public final class Vault {
         header.updated = now
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FrontmatterCodec.join(header, body: body).write(to: url, atomically: true, encoding: .utf8)
-        let meta = Self.makeMeta(url: url, kind: kind, body: body, created: header.created!, updated: now)
+        let meta = Self.makeMeta(url: url, kind: kind, body: body, created: header.created!, updated: now, pinned: header.isPinned)
         upsert(meta)
         return (meta, header)
     }

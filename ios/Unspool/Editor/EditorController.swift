@@ -27,6 +27,8 @@ final class EditorController: UIViewController, UITextViewDelegate, UIGestureRec
     private(set) var dirty = false
     private var front: Frontmatter?
     private var baselineWords = 0
+    /// The file's text when last read or written: what another device's edit is compared with.
+    private var savedBody = ""
     private let started = Date()
     private let watchID = UUID()
     private var sizeObservation: NSKeyValueObservation?
@@ -162,6 +164,7 @@ final class EditorController: UIViewController, UITextViewDelegate, UIGestureRec
         if let url = model.url, let (front, body) = try? store.load(url) {
             self.front = front
             baselineWords = TextStats.bodyWordCount(body)
+            savedBody = body
             model.created = front?.created ?? store.entry(at: url)?.created
             setBody(body)
         } else {
@@ -188,13 +191,20 @@ final class EditorController: UIViewController, UITextViewDelegate, UIGestureRec
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         guard let (front, body) = try? store.load(url) else { return }
         let missingNowHere = hasAttachments { ($0 as? FileAttachment).map { !$0.exists && FileManager.default.fileExists(atPath: $0.url.path) } ?? false }
-        if body == markdown(), !missingNowHere { self.front = front; return }
-        let caret = textView.selectedRange
+        if body == markdown(), !missingNowHere { self.front = front; savedBody = body; return }
         self.front = front
         baselineWords = TextStats.bodyWordCount(body)
-        setBody(body)
-        textView.selectedRange = NSRange(location: min(caret.location, storage.length), length: 0)
+        savedBody = body
+        replaceBody(body)
         refreshChrome()
+    }
+
+    /// Shows a newer text of the open note, with the caret where it was.
+    private func replaceBody(_ body: String) {
+        let old = storage.string
+        let caret = textView.selectedRange.location
+        setBody(body)
+        textView.selectedRange = NSRange(location: TextMerge.caret(caret, from: old, to: storage.string), length: 0)
     }
 
     private func hasAttachments(where test: (NSTextAttachment) -> Bool) -> Bool {
@@ -250,11 +260,16 @@ final class EditorController: UIViewController, UITextViewDelegate, UIGestureRec
             if front == nil { front = Frontmatter(created: Date(timeIntervalSince1970: floor(started.timeIntervalSince1970))) }
         }
         do {
-            let (meta, newFront) = try store.save(url: model.url!, kind: model.kind, body: body, front: front)
+            // Another device's edit may have arrived while this one was being typed: keep both.
+            let (merged, header) = Vault.reconcile(body: body, front: front, base: savedBody, onDisk: try? store.load(model.url!))
+            let (meta, newFront) = try store.save(url: model.url!, kind: model.kind, body: merged, front: header)
             front = newFront
             dirty = false
-            if model.kind == .journal { store.activity?.add(words: meta.wordCount - baselineWords) }
+            // Only the words written here count for this device.
+            if model.kind == .journal { store.activity?.add(words: TextStats.bodyWordCount(body) - baselineWords) }
             baselineWords = meta.wordCount
+            savedBody = Vault.trimmingTrailingSpaces(merged)
+            if savedBody != Vault.trimmingTrailingSpaces(body) { textView.unmarkText(); replaceBody(savedBody) }
             store.indexDidChange()
             refreshChrome()
         } catch {

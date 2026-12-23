@@ -14,9 +14,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Theme.applyAppearance()
         UNUserNotificationCenter.current().delegate = self
         NSApp.mainMenu = MainMenu.build()
+        // The editor is a plain-text view, which only registers text; Continuity Camera
+        // (Insert from iPhone or iPad) stays empty unless the app says it takes pictures and PDFs.
+        NSApp.registerServicesMenuSendTypes([],
+            returnTypes: [.png, .tiff, .pdf, .init("public.jpeg"), .init("public.heic")])
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // macOS wires up the File menu's camera item at launch and leaves a placeholder title on it.
+        DispatchQueue.main.async { CameraMenuItem.retitle(); CameraMenuItem.fill() }
         // `kill`/`pkill` (updates, scripts, logout) quits normally, so the open entry is saved.
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
@@ -119,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        CameraMenuItem.fill()
         main?.lock.appDidBecomeActive()
         // Words written on the iPhone (or another Mac) since, for the chart and streak.
         if let model = main?.model, model.activity.reloadOthers() { model.indexDidChange() }
@@ -164,8 +171,15 @@ enum MainMenu {
             .separator(),
             item("Rename…", #selector(W.renameCurrent(_:)), "r"),
             item("Attach File…", #selector(W.attachFile(_:)), "a", [.command, .shift]),
+            item("Record Audio", #selector(W.recordAudio(_:)), "r", [.command, .shift]),
+            { let i = NSMenuItem(title: "Insert from iPhone or iPad", action: nil, keyEquivalent: ""); i.identifier = NSMenuItem.importFromDeviceIdentifier; return i }(),
             item("Show in Finder", #selector(W.revealInFinder(_:)), "r", [.command, .option]),
             item("Move to Trash", #selector(W.moveToTrash(_:)), "\u{8}", [.command, .option]),
+            .separator(),
+            item("Export as PDF…", #selector(W.exportPDF(_:)), "e", [.command, .shift]),
+            item("Export as Markdown…", #selector(W.exportMarkdown(_:))),
+            item("Export Journal as PDF…", #selector(W.exportJournal(_:))),
+            item("Print…", #selector(W.printNote(_:)), "p"),
             .separator(),
             item("Open Folder in Finder", #selector(W.openFolderInFinder(_:))),
             item("Clean Up Unused Attachments…", #selector(W.cleanUpAttachments(_:))),
@@ -208,7 +222,15 @@ enum MainMenu {
         bar.addItem(submenu("Format", [
             item("Bold", #selector(E.formatBold(_:)), "b"),
             item("Italic", #selector(E.formatItalic(_:)), "i"),
+            item("Underline", #selector(E.formatUnderline(_:)), "u"),
             item("Strikethrough", #selector(E.formatStrike(_:)), "x", [.command, .shift]),
+            submenuItem("Highlight", [
+                tagged("Yellow", #selector(E.formatHighlight(_:)), 0, "h", [.command, .shift]),
+                tagged("Pink", #selector(E.formatHighlight(_:)), 1, ""),
+                tagged("Green", #selector(E.formatHighlight(_:)), 2, ""),
+                tagged("Blue", #selector(E.formatHighlight(_:)), 3, ""),
+                tagged("Purple", #selector(E.formatHighlight(_:)), 4, ""),
+            ]),
             item("Code", #selector(E.formatCode(_:)), "c", [.command, .shift]),
             .separator(),
             tagged("Heading 1", #selector(E.formatHeading(_:)), 1, "1"),
@@ -220,6 +242,16 @@ enum MainMenu {
             item("Checklist", #selector(E.formatChecklist(_:)), "9", [.command, .shift]),
             item("Quote", #selector(E.formatQuote(_:)), "'"),
             item("Link", #selector(E.formatLink(_:)), "l"),
+            .separator(),
+            submenuItem("Table", [
+                item("Insert Table", #selector(E.insertTable(_:))),
+                .separator(),
+                item("Add Row", #selector(E.addTableRow(_:))),
+                item("Add Column", #selector(E.addTableColumn(_:))),
+                .separator(),
+                item("Delete Row", #selector(E.deleteTableRow(_:))),
+                item("Delete Column", #selector(E.deleteTableColumn(_:))),
+            ]),
         ]))
 
         let bigger = item("Bigger", #selector(W.increaseFontSize(_:)), "+")
@@ -228,6 +260,10 @@ enum MainMenu {
         biggerAlt.allowsKeyEquivalentWhenHidden = true
         bar.addItem(submenu("View", [
             item("Show Sidebar", #selector(W.toggleHistory(_:)), "\\"),
+            .separator(),
+            item("Calendar", #selector(W.showCalendar(_:)), "y", [.command, .shift]),
+            item("Map", #selector(W.showMap(_:))),
+            item("All Attachments", #selector(W.showAttachments(_:))),
             .separator(),
             bigger, biggerAlt,
             item("Smaller", #selector(W.decreaseFontSize(_:)), "-"),

@@ -102,7 +102,8 @@ final class Store {
             let (front, body) = FrontmatterCodec.split(current)
             var merged = body
             for v in versions {
-                guard let other = try? String(contentsOf: v.url, encoding: .utf8) else { continue }
+                // Not here yet or unreadable: leave the conflict for a later try, or its text would be lost.
+                guard let other = try? String(contentsOf: v.url, encoding: .utf8) else { return }
                 let missing = FrontmatterCodec.split(other).1.components(separatedBy: "\n\n")
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty && !merged.contains($0) }
@@ -111,7 +112,11 @@ final class Store {
                     merged += "\n" + missing.joined(separator: "\n\n") + "\n"
                 }
             }
-            if merged != body { _ = try? save(url: url, kind: kind, body: merged, front: front) }
+            if merged != body {
+                do { try save(url: url, kind: kind, body: merged, front: front) } catch { return }
+            }
+        } else if url.pathExtension.lowercased() == "md" {
+            return
         }
         for v in versions { v.isResolved = true }
         try? NSFileVersion.removeOtherVersionsOfItem(at: url)

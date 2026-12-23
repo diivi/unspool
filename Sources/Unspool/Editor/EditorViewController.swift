@@ -1,4 +1,6 @@
 import AppKit
+import PencilKit
+import AVKit
 import Photos
 import UnspoolCore
 
@@ -17,6 +19,8 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         var started = Date()
         /// Word count at load / last save, to credit only new words to today.
         var baselineWords: Int
+        /// The file's text when last read or written: what another device's edit is compared with.
+        var savedBody = ""
     }
 
     /// #tags take the accent (Settings → Appearance).
@@ -193,6 +197,8 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         tv.onOpenTag = { [weak self] in self?.host?.showTag($0) }
         tv.onImportPasteboard = { [weak self] pb, index in self?.importPasteboard(pb, at: index) ?? false }
         tv.cardRect = { [weak self] index in self?.cardRect(at: index) }
+        tv.onTableTab = { [weak self] forward in self?.moveInTable(forward: forward) ?? false }
+        tv.onFoldsChanged = { [weak self] in self?.rememberFolds() }
         tv.onCardLayoutChanged = { [weak self] in
             guard let self, let storage = self.textView.textStorage else { return }
             self.styler.styleAll(storage)
@@ -292,6 +298,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         }
         textView.minSize = NSSize(width: 0, height: scrollView.contentSize.height)
         updatePadding()
+        followVideo()
     }
 
     @objc private func textFrameChanged(_ n: Notification) { layoutFooter() }
@@ -373,7 +380,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         if meta.url != entry.url { adoptHeadingName() }
         saveNow()
         guard let (front, body) = try? vault.load(meta.url) else { NSSound.beep(); return }
-        entry = OpenEntry(url: meta.url, name: meta.name, kind: meta.kind, front: front, baselineWords: meta.wordCount)
+        entry = OpenEntry(url: meta.url, name: meta.name, kind: meta.kind, front: front, baselineWords: meta.wordCount, savedBody: body)
         setBody(body, caretAtEnd: true)
         AppModel.trimMemorySoon()
     }
@@ -412,22 +419,34 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         guard let url = entry.url, !dirty else { return }
         guard let (front, body) = try? vault.load(url) else { return }
         // The file drops spaces at the very end (see Vault.save): that alone isn't a change.
-        if body == Vault.trimmingTrailingSpaces(DocumentCodec.markdown(from: textView.textStorage!)) { entry.front = front; return }
-        let caret = textView.selectedRange()
+        if body == Vault.trimmingTrailingSpaces(DocumentCodec.markdown(from: textView.textStorage!)) { entry.front = front; entry.savedBody = body; return }
         entry.front = front
         entry.baselineWords = TextStats.bodyWordCount(body)
+        entry.savedBody = body
+        replaceBody(body)
+    }
+
+    /// Shows a newer text of the open note, with the caret and the page where they were.
+    private func replaceBody(_ body: String) {
+        let old = textView.string
+        let caret = textView.selectedRange().location
+        let top = scrollView.contentView.bounds.origin
         setBody(body, caretAtEnd: false)
-        let loc = min(caret.location, textView.string.utf16.count)
-        textView.setSelectedRange(NSRange(location: loc, length: 0))
+        textView.setSelectedRange(NSRange(location: TextMerge.caret(caret, from: old, to: textView.string), length: 0))
+        guard !Settings.typewriter else { return centerCaretNow(animated: false) }
+        scrollView.contentView.scroll(to: scrollView.contentView.constrainBoundsRect(NSRect(origin: top, size: scrollView.contentView.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     private func setBody(_ body: String, caretAtEnd: Bool) {
         autocomplete.dismiss()
+        stopVideo()
         entryUndo = UndoManager()
         let storage = textView.textStorage!
         let attributed = DocumentCodec.attributed(fromMarkdown: body, vault: vault, attributes: styler.baseAttributes)
         storage.setAttributedString(attributed)
         styler.styleAll(storage)
+        if let path = entry.url?.path { textView.applyFolds(Settings.folds(for: path)) }
         textView.typingAttributes = styler.baseAttributes
         dirty = false
         switch entry.kind {
@@ -467,6 +486,10 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         fadeBarWhileTyping()
         dirty = true
+        followVideo()
+        textView.unfoldOrphans()
+        if !textView.foldedHeadings.isEmpty || !Settings.folds(for: entry.url?.path ?? "").isEmpty { rememberFolds() }
+        showMathAnswer()
         if formatBar?.isHidden == false, NSApp.currentEvent?.type == .keyDown { hideFormatBar() }
         scheduleSave()
         updateStats()
@@ -498,11 +521,16 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         }
         do {
             let wasNew = vault.entry(at: entry.url!) == nil
-            let (meta, front) = try vault.save(url: entry.url!, kind: entry.kind, body: body, front: entry.front)
+            // Another device's edit may have arrived while this one was being typed: keep both.
+            let (merged, header) = Vault.reconcile(body: body, front: entry.front, base: entry.savedBody, onDisk: try? vault.load(entry.url!))
+            let (meta, front) = try vault.save(url: entry.url!, kind: entry.kind, body: merged, front: header)
             entry.front = front
             dirty = false
-            if entry.kind == .journal { model.activity.add(words: meta.wordCount - entry.baselineWords) }
+            // Only the words written here count for this Mac.
+            if entry.kind == .journal { model.activity.add(words: TextStats.bodyWordCount(body) - entry.baselineWords) }
             entry.baselineWords = meta.wordCount
+            entry.savedBody = Vault.trimmingTrailingSpaces(merged)
+            if entry.savedBody != Vault.trimmingTrailingSpaces(body) { textView.unmarkText(); replaceBody(entry.savedBody) }
             model.indexDidChange()
             if wasNew { refreshChrome(); onEntryChanged?() }
         } catch {
@@ -526,6 +554,25 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         let streak = model.activity.log.streak()
         if streak > 0, Settings.showStreaks, !Settings.quietPage { parts.append("\(streak)-day streak") }
         chrome?.setTitle(entry.name, subtitle: parts.joined(separator: " · "))
+    }
+
+    var isPinned: Bool { entry.front?.isPinned ?? false }
+
+    /// Pins the open note to the top of the list (`pinned: true`), without changing when it was edited.
+    func setPinned(_ on: Bool) {
+        if entry.url == nil {
+            if entry.front == nil { entry.front = Frontmatter(created: Date(timeIntervalSince1970: floor(entry.started.timeIntervalSince1970))) }
+            entry.front?.isPinned = on
+            saveNow(evenIfEmpty: true)
+        } else {
+            saveNow()
+            guard let url = entry.url else { return }
+            do { try vault.setPinned(on, at: url) } catch { NSSound.beep(); return }
+            if entry.front == nil { entry.front = Frontmatter(created: date) }
+            entry.front?.isPinned = on
+        }
+        model.indexDidChange()
+        onEntryChanged?()
     }
 
     /// The note's date and time (its `created`, which decides the day it's listed under).
@@ -577,6 +624,9 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         saveNow()
         guard let target = meta ?? entry.url.flatMap(vault.entry(at:)) else { return }
         let (renamed, _) = try vault.rename(target, to: newName, skipping: entry.url)
+        // Folds follow the note to its new file name.
+        let folds = Settings.folds(for: target.url.path)
+        if !folds.isEmpty { Settings.setFolds([], for: target.url.path); Settings.setFolds(folds, for: renamed.url.path) }
         if isCurrent {
             entry.url = renamed.url
             entry.name = renamed.name
@@ -700,6 +750,7 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     // MARK: Typewriter scrolling
 
     func textViewDidChangeSelection(_ notification: Notification) {
+        if let answer = textView.mathAnswer, textView.selectedRange() != NSRange(location: answer.at, length: 0) { textView.mathAnswer = nil }
         autocomplete.selectionDidChange()
         if textView.selectedRange().length == 0 { hideFormatBar() }
         hider.reveal(selection: textView.selectedRange(), in: textView)
@@ -787,6 +838,19 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, clickedOn cell: any NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
+        if let g = cell as? GalleryCell, let a = cell.attachment as? GalleryAttachment, let window = view.window {
+            let point = textView.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil)
+            GalleryViewer.show(a.urls, at: g.picture(at: point) ?? 0, over: window)
+            return
+        }
+        if let v = cell as? VideoAttachmentCell, let a = cell.attachment {
+            playVideo(v, attachment: a)
+            return
+        }
+        if let audio = cell as? AudioAttachmentCell {
+            audio.click(at: textView.convert(NSApp.currentEvent?.locationInWindow ?? .zero, from: nil))
+            return
+        }
         if let a = cell.attachment as? UnspoolAttachment { host?.quickLook(vault.attachmentURL(named: a.name)) }
         if let a = cell.attachment as? SongAttachment { a.open() }
         if let a = cell.attachment as? PlaceAttachment { a.open() }
@@ -802,7 +866,9 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         switch storage.attribute(.attachment, at: index, effectiveRange: nil) {
         case is SongAttachment, is WebAttachment: inset = Cards.songMargin
         case is PlaceAttachment: inset = Cards.placeMargin
-        case let a as UnspoolAttachment: inset = a.attachmentCell is ImageAttachmentCell ? 10 : 6
+        case is GalleryAttachment: inset = GalleryCell.padding
+        case let a as UnspoolAttachment:
+            inset = a.attachmentCell is ImageAttachmentCell || a.attachmentCell is VideoAttachmentCell || a.attachmentCell is PDFAttachmentCell ? 10 : 6
         default: return nil
         }
         let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
@@ -810,6 +876,129 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         rect.origin.x += textView.textContainerOrigin.x
         rect.origin.y += textView.textContainerOrigin.y
         return rect.insetBy(dx: 0, dy: inset)
+    }
+
+    // MARK: Folds
+
+    /// Which headings are folded, kept per note (on this Mac) so they're folded next time too.
+    func rememberFolds() {
+        guard let path = entry.url?.path else { return }
+        Settings.setFolds(textView.foldedHeadings, for: path)
+    }
+
+    // MARK: Transcripts
+
+    /// Puts a recording's transcript under its card, as a quote. If the note was switched meanwhile,
+    /// the card isn't here: the transcript is dropped (the recording stays).
+    func insertTranscript(_ text: String, after name: String) {
+        guard let storage = textView.textStorage else { return }
+        var index: Int?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if (value as? UnspoolAttachment)?.name == name { index = range.location; stop.pointee = true }
+        }
+        guard let index else { return }
+        let caret = textView.selectedRange()
+        let quote = NSAttributedString(string: "\n> " + text.replacingOccurrences(of: "\n", with: " "), attributes: styler.baseAttributes)
+        textView.replace(NSRange(location: index + 1, length: 0), with: quote, selectAfter: false)
+        if caret.location > index { textView.setSelectedRange(NSRange(location: caret.location + quote.length, length: caret.length)) }
+        flash("Transcript added")
+    }
+
+    // MARK: Math results
+
+    /// Just typed "=" after a sum: show its answer in grey (Tab keeps it).
+    private func showMathAnswer() {
+        let sel = textView.selectedRange()
+        let ns = textView.string as NSString
+        guard sel.length == 0, sel.location > 0, ns.character(at: sel.location - 1) == 61 else { textView.mathAnswer = nil; return }
+        let line = ns.lineRange(for: NSRange(location: sel.location - 1, length: 0))
+        let before = ns.substring(with: NSRange(location: line.location, length: sel.location - 1 - line.location))
+        textView.mathAnswer = MathLine.answer(before: before).map { (sel.location, $0) }
+    }
+
+    // MARK: Video
+
+    /// The video playing in place, over its card. One at a time; gone when the note changes.
+    private var player: (view: AVPlayerView, attachment: NSTextAttachment)?
+
+    private func playVideo(_ cell: VideoAttachmentCell, attachment: NSTextAttachment) {
+        stopVideo()
+        let pv = AVPlayerView(frame: cell.videoRect)
+        pv.controlsStyle = .inline
+        pv.showsFullScreenToggleButton = true
+        pv.wantsLayer = true
+        pv.layer?.cornerRadius = 8
+        pv.layer?.masksToBounds = true
+        pv.player = AVPlayer(url: cell.url)
+        textView.addSubview(pv)
+        player = (pv, attachment)
+        followVideo()
+        pv.player?.play()
+    }
+
+    func stopVideo() {
+        guard let player else { return }
+        player.view.player?.pause()
+        player.view.player = nil
+        player.view.removeFromSuperview()
+        self.player = nil
+    }
+
+    /// Keeps the player on its card as the text moves; stops it if the card was deleted.
+    private func followVideo() {
+        guard let player, let storage = textView.textStorage else { return }
+        var index: Int?
+        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if (value as? NSTextAttachment) === player.attachment { index = range.location; stop.pointee = true }
+        }
+        guard let index, let rect = cardRect(at: index) else { return stopVideo() }
+        if player.view.frame != rect { player.view.frame = rect }
+    }
+
+    // MARK: Galleries
+
+    /// A picture (single or gallery) at `index`, as file names.
+    private func pictureNames(at index: Int) -> [String]? {
+        guard let storage = textView.textStorage, index >= 0, index < storage.length else { return nil }
+        switch storage.attribute(.attachment, at: index, effectiveRange: nil) {
+        case let g as GalleryAttachment: return g.names
+        case let a as UnspoolAttachment where a.attachmentCell is ImageAttachmentCell && !HandwritingPage.isPage(vault.attachmentURL(named: a.name)): return [a.name]
+        default: return nil
+        }
+    }
+
+    private func pictures(_ names: [String]) -> NSAttributedString {
+        let base = styler.baseAttributes
+        if names.count == 1 { return DocumentCodec.attachmentString(name: names[0], width: nil, vault: vault, attributes: base) }
+        let s = NSMutableAttributedString(attachment: GalleryAttachment(names: names, vault: vault))
+        s.addAttributes(base, range: NSRange(location: 0, length: s.length))
+        return s
+    }
+
+    /// The gallery's pictures, each back on its own line.
+    @objc private func splitGallery(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let names = pictureNames(at: index), names.count > 1 else { return }
+        let out = NSMutableAttributedString()
+        for (i, name) in names.enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: "\n", attributes: styler.baseAttributes)) }
+            out.append(pictures([name]))
+        }
+        textView.replace(NSRange(location: index, length: 1), with: out, selectAfter: false)
+    }
+
+    /// The picture at `index` joins the picture or gallery on the line just above it.
+    @objc private func joinGalleryAbove(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int, let above = pictureAbove(index),
+              let mine = pictureNames(at: index), let theirs = pictureNames(at: above) else { return }
+        textView.replace(NSRange(location: above, length: index - above + 1), with: pictures(theirs + mine), selectAfter: false)
+    }
+
+    /// The picture or gallery alone on the line right above the one at `index`, if there is one.
+    private func pictureAbove(_ index: Int) -> Int? {
+        let ns = textView.string as NSString
+        guard index >= 2, ns.character(at: index - 1) == 10, pictureNames(at: index - 2) != nil,
+              index - 2 == 0 || ns.character(at: index - 3) == 10 else { return nil }
+        return index - 2
     }
 
     /// The ✕ on a card: takes it (and its line) out of the note. ⌘Z brings it back. A picture's
@@ -993,6 +1182,21 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
     }
 
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+        if let storage = textView.textStorage,
+           let i = [charIndex, charIndex - 1].first(where: { $0 >= 0 && $0 < storage.length && storage.attribute(.attachment, at: $0, effectiveRange: nil) is GalleryAttachment }) {
+            let m = NSMenu()
+            let split = NSMenuItem(title: "Show Photos One by One", action: #selector(splitGallery(_:)), keyEquivalent: "")
+            split.representedObject = i
+            split.target = self
+            m.addItem(split)
+            if pictureAbove(i) != nil {
+                let join = NSMenuItem(title: "Add to the Photos Above", action: #selector(joinGalleryAbove(_:)), keyEquivalent: "")
+                join.representedObject = i
+                join.target = self
+                m.addItem(join)
+            }
+            return m
+        }
         guard let (attachment, index) = attachment(near: charIndex) else { return menu }
         let m = NSMenu()
         let open = NSMenuItem(title: "Quick Look", action: #selector(quickLookAttachment(_:)), keyEquivalent: "")
@@ -1003,6 +1207,13 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         reveal.representedObject = attachment.name
         reveal.target = self
         m.addItem(reveal)
+        if pictureNames(at: index) != nil, pictureAbove(index) != nil {
+            m.addItem(.separator())
+            let join = NSMenuItem(title: "Add to the Photos Above", action: #selector(joinGalleryAbove(_:)), keyEquivalent: "")
+            join.representedObject = index
+            join.target = self
+            m.addItem(join)
+        }
         if attachment.attachmentCell is ImageAttachmentCell {
             m.addItem(.separator())
             for (title, width) in [("Small", 240), ("Medium", 400), ("Full Width", 0)] {
@@ -1060,6 +1271,21 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
             let attributed = DocumentCodec.attributed(fromMarkdown: text, vault: vault, attributes: styler.baseAttributes)
             textView.replace(textView.selectedRange(), with: attributed)
             return true
+        } else if pb.types?.first == .pdf, let pdf = pb.data(forType: .pdf) {
+            // Continuity Camera's Scan Documents (and PDFs copied from Preview).
+            do { names.append(try vault.writeAttachment(pdf, preferredName: "Scan \(Self.stamp()).pdf")) } catch { NSSound.beep() }
+        } else if pb.availableType(from: [.init("com.apple.drawing")]) != nil, let (data, _) = Self.imageData(from: pb) {
+            // Continuity Camera's Add Sketch: ink on a see-through page. Its strokes come along, so it
+            // is kept like a handwriting page (picture + .drawing) and drawn in the note's light or
+            // dark look. Without readable strokes, it goes on white paper so dark ink still shows.
+            let drawing = pb.data(forType: .init("com.apple.drawing")).flatMap { try? PKDrawing(data: $0) }
+            do {
+                if let drawing, !drawing.strokes.isEmpty {
+                    names.append(try saveSketch(drawing, fallback: data))
+                } else {
+                    names.append(try vault.writeAttachment(Self.onWhite(data) ?? data, preferredName: "Sketch \(Self.stamp()).png"))
+                }
+            } catch { NSSound.beep() }
         } else if Self.isImageFirst(pb), let (data, ext) = Self.imageData(from: pb) {
             let stamp = Self.stamp()
             do { names.append(try vault.writeAttachment(data, preferredName: "\(entry.name) \(stamp).\(ext)")) } catch { NSSound.beep() }
@@ -1089,6 +1315,19 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         let date = asset.creationDate ?? Date()
         let name = "Photo " + date.formatted(.iso8601.year().month().day().dateSeparator(.dash)) + " "
             + date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits)).replacingOccurrences(of: ":", with: "")
+        if asset.mediaType == .video {
+            flash("Adding video…")
+            PhotoSource.video(asset) { [weak self] url in
+                guard let self else { return }
+                defer { if let url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } }
+                guard let url else { self.flash("Couldn't add that video"); return }
+                let named = url.deletingLastPathComponent().appendingPathComponent(name.replacingOccurrences(of: "Photo ", with: "Video ") + ".mov")
+                try? FileManager.default.moveItem(at: url, to: named)
+                guard let saved = try? self.vault.importAttachment(from: named) else { self.flash("Couldn't add that video"); return }
+                self.insertAttachments([saved], at: at)
+            }
+            return
+        }
         flash("Adding photo…")
         PhotoSource.jpeg(asset) { [weak self] data in
             guard let self else { return }
@@ -1109,14 +1348,36 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         // Each attachment sits on its own line so it can be centered; inline, they go in at the
         // caret like words and the caret stays right after them.
         let inline = Settings.cardLayout == "inline"
-        if !inline, at > 0, ns.character(at: at - 1) != 10 { out.append(NSAttributedString(string: "\n", attributes: base)) }
-        for (i, name) in names.enumerated() {
-            if i > 0 { out.append(NSAttributedString(string: inline ? " " : "\n", attributes: base)) }
-            out.append(DocumentCodec.attachmentString(name: name, width: nil, vault: vault, attributes: base))
+        var range = at == textView.selectedRange().location ? textView.selectedRange() : NSRange(location: at, length: 0)
+        // Pictures added one after another go together as a gallery: several at once, or more
+        // added on the empty line right under a picture (right-click › Show Photos One by One undoes it).
+        func isPicture(_ name: String) -> Bool {
+            AttachmentCells.imageExtensions.contains((name as NSString).pathExtension.lowercased()) && !HandwritingPage.isPage(vault.attachmentURL(named: name))
         }
-        out.append(NSAttributedString(string: inline ? " " : "\n", attributes: base))
-        let range = at == textView.selectedRange().location ? textView.selectedRange() : NSRange(location: at, length: 0)
+        var groups: [[String]] = []
+        for name in names {
+            if isPicture(name), let last = groups.last, last.allSatisfy(isPicture) { groups[groups.count - 1].append(name) } else { groups.append([name]) }
+        }
+        var joined = false
+        if !inline, let first = groups.first, first.allSatisfy(isPicture), range.length == 0,
+           at == ns.length || ns.character(at: at) == 10, at >= 2, ns.character(at: at - 1) == 10,
+           let above = pictureNames(at: at - 2), at - 2 == 0 || ns.character(at: at - 3) == 10 {
+            groups[0] = above + first
+            range = NSRange(location: at - 2, length: 1)
+            joined = true
+        }
+        if !inline, !joined, at > 0, ns.character(at: at - 1) != 10 { out.append(NSAttributedString(string: "\n", attributes: base)) }
+        for (i, group) in groups.enumerated() {
+            if i > 0 { out.append(NSAttributedString(string: inline ? " " : "\n", attributes: base)) }
+            if group.count > 1 {
+                out.append(pictures(group))
+            } else {
+                out.append(DocumentCodec.attachmentString(name: group[0], width: nil, vault: vault, attributes: base))
+            }
+        }
+        if !joined { out.append(NSAttributedString(string: inline ? " " : "\n", attributes: base)) }
         textView.replace(range, with: out)
+        if joined { textView.setSelectedRange(NSRange(location: range.location + out.length + 1, length: 0)) }
         view.window?.makeFirstResponder(textView)
     }
 
@@ -1136,6 +1397,37 @@ final class EditorViewController: NSViewController, NSTextViewDelegate {
         if let png = rep.representation(using: .png, properties: [:]), png.count < 3_000_000 { return (png, "png") }
         if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) { return (jpeg, "jpg") }
         return nil
+    }
+
+    /// A sketch saved like a handwriting page: its strokes moved to a page just around them (the
+    /// .drawing), and the picture redrawn from them at 2× so the two line up.
+    private func saveSketch(_ drawing: PKDrawing, fallback: Data) throws -> String {
+        let margin: CGFloat = 12
+        let b = drawing.bounds
+        let moved = drawing.transformed(using: CGAffineTransform(translationX: margin - b.minX, y: margin - b.minY))
+        let page = CGSize(width: ceil(b.width + margin * 2), height: ceil(b.height + margin * 2))
+        let name = try vault.writeAttachment(fallback, preferredName: "Sketch \(Self.stamp()).png")
+        let url = vault.attachmentURL(named: name)
+        try moved.dataRepresentation().write(to: HandwritingPage.drawingURL(for: url))
+        if let ink = HandwritingPage.ink(for: url, pageSize: page, width: page.width, scale: 2, dark: false),
+           let png = NSBitmapImageRep(cgImage: ink).representation(using: .png, properties: [:]) {
+            try png.write(to: url)
+        }
+        return name
+    }
+
+    /// The picture flattened onto white, as a PNG.
+    private static func onWhite(_ data: Data) -> Data? {
+        guard let src = NSBitmapImageRep(data: data), let cg = src.cgImage else { return nil }
+        let w = cg.width, h = cg.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(.white)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let out = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:])
     }
 
     private static func stamp() -> String {

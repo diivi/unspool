@@ -9,6 +9,7 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
     private(set) var paragraph = NSParagraphStyle()
     private var centered = NSParagraphStyle()
     private var quote = NSParagraphStyle()
+    private var tableRow = NSParagraphStyle()
     var liveMarkdown = Settings.liveMarkdown
 
     var baseAttributes: [NSAttributedString.Key: Any] {
@@ -34,6 +35,12 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
         q.firstLineHeadIndent = 18
         q.headIndent = 18
         quote = q.copy() as! NSParagraphStyle
+        // Table rows: the line's extra room split above and below the text, so it sits mid-cell.
+        let t = NSMutableParagraphStyle()
+        let room = max(8, font.pointSize * 1.5 - natural + 6)
+        t.paragraphSpacingBefore = (room / 2).rounded()
+        t.lineSpacing = (room / 2).rounded()
+        tableRow = t.copy() as! NSParagraphStyle
     }
 
     // MARK: NSTextStorageDelegate
@@ -42,7 +49,8 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard editedMask.contains(.editedCharacters) else { return }
         let ns = textStorage.string as NSString
-        let range = ns.paragraphRange(for: editedRange)
+        // A table restyles as a whole: one cell's width moves every row's columns.
+        let range = Self.widenToTables(ns, ns.paragraphRange(for: editedRange))
         style(textStorage, in: range)
     }
 
@@ -56,13 +64,17 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
 
     private static let clearKeys: [NSAttributedString.Key] = [
         .underlineStyle, .strikethroughStyle, .backgroundColor, .obliqueness, .unspoolLink, .cursor, .toolTip,
-        .unspoolMarkup, .unspoolQuote, .unspoolURL, .underlineColor, .unspoolTag, .kern,
+        .unspoolMarkup, .unspoolQuote, .unspoolURL, .underlineColor, .unspoolTag, .kern, .unspoolTable,
     ]
 
     nonisolated(unsafe) private static let bold = try! NSRegularExpression(pattern: #"(\*\*|__)(?=\S)(.+?)(?<=\S)\1"#)
     nonisolated(unsafe) private static let italic = try! NSRegularExpression(
         pattern: #"(?<![\*\w])(\*|_)(?=[^\s\*_])(.+?)(?<=[^\s\*_])\1(?![\*\w])"#)
     nonisolated(unsafe) private static let code = try! NSRegularExpression(pattern: #"`[^`\n]+`"#)
+    nonisolated(unsafe) private static let underline = try! NSRegularExpression(pattern: #"<u>(?=\S)(.+?)(?<=\S)</u>"#)
+    /// ==highlight== (Obsidian), or <mark class="pink">…</mark> for the other colours.
+    nonisolated(unsafe) private static let highlight = try! NSRegularExpression(pattern: #"==(?=[^\s=])(.+?)(?<=[^\s=])=="#)
+    nonisolated(unsafe) private static let mark = try! NSRegularExpression(pattern: #"<mark(?: class="(\w+)")?>(.+?)</mark>"#)
     nonisolated(unsafe) private static let strike = try! NSRegularExpression(pattern: #"~~(?=\S)(.+?)(?<=\S)~~"#)
     /// [text](https://…): group 1 is the text, group 2 the address.
     nonisolated(unsafe) private static let mdLink = try! NSRegularExpression(
@@ -72,6 +84,7 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
 
     func style(_ s: NSTextStorage, in range: NSRange) {
         guard range.length > 0, NSMaxRange(range) <= s.length else { return }
+        let range = Self.widenToTables(s.string as NSString, range)
         styleText(s, in: range)
         // Setting our font undid macOS's fallback fonts (this runs after it fixes them), so emoji
         // like 📅 drew as blanks: the text font has no glyph for them. Pick the fallbacks again.
@@ -116,9 +129,143 @@ final class MarkdownStyler: NSObject, @preconcurrency NSTextStorageDelegate {
             self.markup(s, NSRange(location: m.range.location, length: 2))
             self.markup(s, NSRange(location: NSMaxRange(m.range) - 2, length: 2))
         }
+        Self.underline.enumerateMatches(in: text, range: range) { m, _, _ in
+            guard let m else { return }
+            s.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: m.range(at: 1))
+            self.markup(s, NSRange(location: m.range.location, length: 3))
+            self.markup(s, NSRange(location: NSMaxRange(m.range) - 4, length: 4))
+        }
         styleLinks(s, ns, range)
         styleWebLinks(s, ns, range)
         styleTags(s, ns, range)
+        styleTables(s, ns, range)
+        // Last: highlights use the background colour, which the steps above read as "inside code".
+        Self.highlight.enumerateMatches(in: text, range: range) { m, _, _ in
+            guard let m, s.attribute(.backgroundColor, at: m.range.location, effectiveRange: nil) == nil else { return }
+            s.addAttribute(.backgroundColor, value: Theme.highlight("yellow"), range: m.range)
+            self.markup(s, NSRange(location: m.range.location, length: 2))
+            self.markup(s, NSRange(location: NSMaxRange(m.range) - 2, length: 2))
+        }
+        Self.mark.enumerateMatches(in: text, range: range) { m, _, _ in
+            guard let m, s.attribute(.backgroundColor, at: m.range.location, effectiveRange: nil) == nil else { return }
+            let color = m.range(at: 1).location == NSNotFound ? "yellow" : ns.substring(with: m.range(at: 1))
+            s.addAttribute(.backgroundColor, value: Theme.highlight(color), range: m.range)
+            self.markup(s, NSRange(location: m.range.location, length: m.range(at: 2).location - m.range.location))
+            self.markup(s, NSRange(location: NSMaxRange(m.range(at: 2)), length: 7))
+        }
+    }
+
+    // MARK: Tables
+
+    static func isTableLine(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("|") && t.count >= 2
+    }
+
+    static func isSeparator(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("|") && t.contains("-") && t.allSatisfy { "|-: ".contains($0) }
+    }
+
+    /// `range` grown to whole tables where it touches one.
+    static func widenToTables(_ ns: NSString, _ range: NSRange) -> NSRange {
+        guard ns.length > 0 else { return range }
+        var start = range.location, end = NSMaxRange(range)
+        func line(at i: Int) -> NSRange { ns.lineRange(for: NSRange(location: min(max(0, i), ns.length - 1), length: 0)) }
+        guard isTableLine(ns.substring(with: line(at: start))) || (end > start && isTableLine(ns.substring(with: line(at: end - 1)))) else { return range }
+        while start > 0 {
+            let prev = line(at: start - 1)
+            guard isTableLine(ns.substring(with: prev)) else { break }
+            start = prev.location
+        }
+        while end < ns.length {
+            let next = line(at: end)
+            guard isTableLine(ns.substring(with: next)) else { break }
+            end = NSMaxRange(next)
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// The table blocks (each a run of "|" lines whose 2nd line is |---|) in `range`.
+    static func tables(in ns: NSString, range: NSRange) -> [[NSRange]] {
+        var blocks: [[NSRange]] = []
+        var current: [NSRange] = []
+        func close() {
+            if current.count >= 2, isSeparator(ns.substring(with: current[1])) { blocks.append(current) }
+            current = []
+        }
+        ns.enumerateSubstrings(in: range, options: [.byLines]) { line, lineRange, _, _ in
+            if let line, isTableLine(line) { current.append(lineRange) } else { close() }
+        }
+        close()
+        return blocks
+    }
+
+    /// The cells of a row: the text between each pair of pipes.
+    static func cells(in ns: NSString, row: NSRange) -> [NSRange] {
+        var pipes: [Int] = []
+        var escaped = false
+        for i in row.location..<NSMaxRange(row) {
+            let c = ns.character(at: i)
+            if c == 92 { escaped.toggle(); continue }
+            if c == 124, !escaped { pipes.append(i) }
+            escaped = false
+        }
+        guard pipes.count >= 2 else { return [] }
+        return zip(pipes, pipes.dropFirst()).map { NSRange(location: $0 + 1, length: $1 - $0 - 1) }
+    }
+
+    /// A table: the header bold, the |---| row folded flat (a line is drawn there), the pipes faint,
+    /// and each column lined up by widening the space before its closing pipe.
+    private func styleTables(_ s: NSTextStorage, _ ns: NSString, _ range: NSRange) {
+        guard ns.substring(with: range).contains("|") else { return }
+        for block in Self.tables(in: ns, range: range) {
+            let rows = block.enumerated().filter { $0.offset != 1 }.map(\.element)
+            let bold = NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)
+            for (i, row) in block.enumerated() {
+                s.addAttribute(.unspoolTable, value: i == 0 ? "header" : i == 1 ? "rule" : "row", range: row)
+                let ln = NSMaxRange(row) > row.location && ns.character(at: NSMaxRange(row) - 1) == 10 ? NSRange(location: row.location, length: row.length - 1) : row
+                if i == 0 { s.addAttribute(.font, value: bold, range: ln) }
+                if i == 1 {
+                    // The |---| line shrinks to a thin strip; the editor draws the header's rule in it.
+                    // (Its characters stay real, unlike hidden markup, so the strip keeps its place.)
+                    let thin = NSMutableParagraphStyle()
+                    thin.minimumLineHeight = 1
+                    thin.maximumLineHeight = 1
+                    s.addAttributes([.font: NSFont.systemFont(ofSize: 2), .foregroundColor: NSColor.clear, .paragraphStyle: thin], range: row)
+                    continue
+                }
+                // Cells sit in the middle of their row; the pipes stay (they're the file's table) but
+                // don't show: the editor draws the grid where they are.
+                s.addAttribute(.paragraphStyle, value: tableRow, range: row)
+                for c in 0..<ln.length where ns.character(at: ln.location + c) == 124 {
+                    s.addAttribute(.foregroundColor, value: NSColor.clear, range: NSRange(location: ln.location + c, length: 1))
+                }
+            }
+            // Column widths from what's in each cell (as styled now).
+            var widths: [CGFloat] = []
+            var measured: [[CGFloat]] = []
+            for row in rows {
+                let cells = Self.cells(in: ns, row: row)
+                var w: [CGFloat] = []
+                for (i, c) in cells.enumerated() {
+                    let width = c.length == 0 ? 0 : s.attributedSubstring(from: c).size().width
+                    w.append(width)
+                    if i < widths.count { widths[i] = max(widths[i], width) } else { widths.append(width) }
+                }
+                measured.append(w)
+            }
+            let gap = (baseFont.pointSize * 1.2).rounded()
+            for (row, w) in zip(rows, measured) {
+                let cells = Self.cells(in: ns, row: row)
+                for (i, c) in cells.enumerated() {
+                    let extra = widths[i] - w[i] + gap
+                    // The space goes after the cell's last character (or after the opening pipe if empty).
+                    let at = c.length > 0 ? NSMaxRange(c) - 1 : c.location - 1
+                    s.addAttribute(.kern, value: extra, range: NSRange(location: at, length: 1))
+                }
+            }
+        }
     }
 
     /// #topics: violet on a soft pill (drawn by the text view). Not inside code or links.

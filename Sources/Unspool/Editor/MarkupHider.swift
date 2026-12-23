@@ -9,6 +9,12 @@ extension NSAttributedString.Key {
     static let unspoolTag = NSAttributedString.Key("UnspoolTag")
     /// A block-quote line: the editor draws a bar beside it.
     static let unspoolQuote = NSAttributedString.Key("UnspoolQuote")
+    /// A table line: "header", "rule" (the |---| line) or "row". The editor draws lines between rows.
+    static let unspoolTable = NSAttributedString.Key("UnspoolTable")
+    /// Text folded away under a heading (the editor's ▸ beside it): not drawn, takes no space.
+    static let unspoolFolded = NSAttributedString.Key("UnspoolFolded")
+    /// On a folded heading's first character: this heading is folded. The hidden text follows from it.
+    static let unspoolFoldHead = NSAttributedString.Key("UnspoolFoldHead")
 }
 
 /// Hides markdown punctuation everywhere except the paragraphs the caret is in, like Bear and
@@ -25,29 +31,42 @@ final class MarkupHider: NSObject, @preconcurrency NSLayoutManagerDelegate {
                        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
                        forGlyphRange glyphRange: NSRange) -> Int {
-        guard enabled, glyphRange.length > 0, let storage = layoutManager.textStorage else { return 0 }
+        guard glyphRange.length > 0, let storage = layoutManager.textStorage else { return 0 }
         let count = glyphRange.length
         let first = charIndexes[0], last = charIndexes[count - 1]
         guard first <= last, last < storage.length else { return 0 }
 
-        // Fast path: most runs contain no markup at all.
+        // Fast path: most runs contain no markup and nothing folded.
         var any = false
-        storage.enumerateAttribute(.unspoolMarkup, in: NSRange(location: first, length: last - first + 1),
-                                   options: .longestEffectiveRangeNotRequired) { value, _, stop in
-            if value != nil { any = true; stop.pointee = true }
+        let span = NSRange(location: first, length: last - first + 1)
+        if enabled {
+            storage.enumerateAttribute(.unspoolMarkup, in: span, options: .longestEffectiveRangeNotRequired) { value, _, stop in
+                if value != nil { any = true; stop.pointee = true }
+            }
         }
-        guard any else { return 0 }
+        var anyFolded = false
+        storage.enumerateAttribute(.unspoolFolded, in: span, options: .longestEffectiveRangeNotRequired) { value, _, stop in
+            if value != nil { anyFolded = true; stop.pointee = true }
+        }
+        guard any || anyFolded else { return 0 }
 
         scratch.removeAll(keepingCapacity: true)
         var changed = false
         var run = NSRange(location: 0, length: 0)
         var isMarkup = false
+        var foldRun = NSRange(location: 0, length: 0)
+        var isFolded = false
+        let text = storage.string as NSString
         for i in 0..<count {
             let ci = charIndexes[i]
-            if !NSLocationInRange(ci, run) {
+            if any, !NSLocationInRange(ci, run) {
                 isMarkup = storage.attribute(.unspoolMarkup, at: ci, effectiveRange: &run) != nil
             }
-            if isMarkup, !NSLocationInRange(ci, revealed) {
+            if anyFolded, !NSLocationInRange(ci, foldRun) {
+                isFolded = storage.attribute(.unspoolFolded, at: ci, effectiveRange: &foldRun) != nil
+            }
+            // Folded lines keep their line breaks (each stays its own line, which then gets no height).
+            if (isFolded && text.character(at: ci) != 10) || (any && isMarkup && !NSLocationInRange(ci, revealed)) {
                 scratch.append(.null)
                 changed = true
             } else {
@@ -83,6 +102,19 @@ final class MarkupHider: NSObject, @preconcurrency NSLayoutManagerDelegate {
                        in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange) -> Bool {
         guard glyphRange.length > 0, let storage = layoutManager.textStorage else { return false }
         let chars = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        // A line folded away under a heading: no height at all (its pictures included).
+        var foldedRange = NSRange(location: 0, length: 0)
+        if chars.location < storage.length,
+           storage.attribute(.unspoolFolded, at: chars.location, longestEffectiveRange: &foldedRange,
+                             in: NSRange(location: 0, length: storage.length)) != nil,
+           NSMaxRange(chars) <= NSMaxRange(foldedRange) {
+            var rect = lineFragmentRect.pointee
+            rect.size.height = 0
+            lineFragmentRect.pointee = rect
+            lineFragmentUsedRect.pointee = NSRect(x: rect.minX, y: rect.minY, width: 0, height: 0)
+            baselineOffset.pointee = 0
+            return true
+        }
         guard chars.location < storage.length,
               let style = storage.attribute(.paragraphStyle, at: chars.location, effectiveRange: nil) as? NSParagraphStyle,
               style.lineSpacing > 0 else { return false }

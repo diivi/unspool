@@ -1,5 +1,7 @@
 #if UNSPOOL_HARNESS
 import AppKit
+import PencilKit
+import AVKit
 import UserNotifications
 import UnspoolCore
 
@@ -144,6 +146,55 @@ enum TestHarness {
             if c == "tour finish" { Tour.shared.debugFinish() } else if c == "tour bin" { Tour.shared.debugEnd(delete: true) } else if c == "tour pause" { Tour.shared.pause() } else { Tour.shared.start(at: Int(c.dropFirst(5)) ?? 0) }
             return "ok"
         case "front": NSApp.activate(); main.window?.makeKeyAndOrderFront(nil); return "ok"
+        case "cameraborrow":
+            let m = main.makeAddMenu()
+            let it = m.items.first { $0.identifier == NSMenuItem.importFromDeviceIdentifier }
+            NSApp.mainMenu?.update(); m.update()
+            let during = "in+ \(it != nil) title \(it?.title ?? "-") enabled \(it?.isEnabled ?? false)"
+            CameraMenuItem.giveBack()
+            return during
+        case "camerasketch":
+            // What Add Sketch hands back: a PNG plus the PencilKit strokes.
+            var pts: [PKStrokePoint] = []
+            for i in 0..<20 {
+                let at = CGPoint(x: CGFloat(300 + i * 10), y: CGFloat(500 + (i % 5) * 8))
+                pts.append(PKStrokePoint(location: at, timeOffset: Double(i) * 0.01, size: CGSize(width: 4, height: 4), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2))
+            }
+            let drawing = PKDrawing(strokes: [PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: pts, creationDate: Date()))])
+            let img = drawing.image(from: drawing.bounds, scale: 3)
+            let pb = NSPasteboard(name: .init("unspool-test-sketch"))
+            pb.clearContents()
+            pb.setData(NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:]), forType: .png)
+            pb.setData(drawing.dataRepresentation(), forType: .init("com.apple.drawing"))
+            let tv = main.editor.textView!
+            return "read \(tv.readSelection(from: pb))"
+        case "cameraitem":
+            func find(_ m: NSMenu?) -> [NSMenuItem] { (m?.items ?? []).flatMap { ($0.identifier == NSMenuItem.importFromDeviceIdentifier ? [$0] : []) + find($0.submenu) } }
+            return find(NSApp.mainMenu).map { "\($0.title) action \($0.action.map(NSStringFromSelector) ?? "nil") target \(String(describing: $0.target)) sub \($0.submenu?.items.map(\.title) ?? []) subdel \(String(describing: $0.submenu?.delegate)) subtitle \($0.submenu?.title ?? "")" }.joined(separator: " | ") + " methods " + {
+                guard let c = NSClassFromString("SidecarMenuController") else { return "none" }
+                var n: UInt32 = 0; var out: [String] = []
+                if let ms = class_copyMethodList(c, &n) { for i in 0..<Int(n) { out.append(NSStringFromSelector(method_getName(ms[i]))) } }
+                if let ms = class_copyMethodList(object_getClass(c), &n) { for i in 0..<Int(n) { out.append("+" + NSStringFromSelector(method_getName(ms[i]))) } }
+                return out.joined(separator: ",")
+            }()
+        case let c where c.hasPrefix("cameramenu"):
+            // Opens a menu with the Continuity Camera item, reads what macOS put in it, closes it.
+            let menu: NSMenu
+            if c.hasSuffix("file") {
+                guard let file = NSApp.mainMenu?.items.first(where: { $0.title == "File" })?.submenu else { return "no file menu" }
+                menu = file
+            } else { menu = main.makeAddMenu() }
+            NSApp.activate(ignoringOtherApps: true); main.window?.makeKeyAndOrderFront(nil)
+            var info = "fr \(main.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil") key \(main.window?.isKeyWindow ?? false)"
+            let timer = Timer(timeInterval: 2.5, repeats: false) { _ in
+                if let item = menu.items.first(where: { $0.identifier == NSMenuItem.importFromDeviceIdentifier }) {
+                    info += " enabled \(item.isEnabled) hidden \(item.isHidden) sub \(item.submenu?.items.map { $0.title } ?? [])"
+                } else { info += " no item; titles \(menu.items.map { $0.title })" }
+                menu.cancelTracking()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            menu.popUp(positioning: nil, at: NSPoint(x: 100, y: 100), in: main.window?.contentView)
+            return info
         case let c where c.hasPrefix("winsize "):
             let n = c.split(separator: " ").compactMap { Double($0) }
             if n.count == 2, let w = main.window, let screen = w.screen {
@@ -207,9 +258,106 @@ enum TestHarness {
                 }
             }
             return "ok"
-        case "kids": return (main.window?.childWindows ?? []).filter(\.isVisible).map { NSStringFromRect($0.frame) }.joined(separator: ";")
+        case "kids": return (main.window?.childWindows ?? []).filter(\.isVisible).map { "\($0.windowNumber) " + NSStringFromRect($0.frame) }.joined(separator: ";")
         case "tourwin": return "\(Tour.shared.cardWindow?.windowNumber ?? -1) frame \(NSStringFromRect(Tour.shared.cardWindow?.frame ?? .zero)) running \(Tour.shared.isRunning) step \(Settings.tourStep ?? -1) done \(Settings.tourDone.sorted()) made \(Settings.tourMade.count)"
         case "text": return main.editor.textView.string
+        case let c where c.hasPrefix("insertpics "):
+            let tv = main.editor.textView!
+            tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+            main.editor.insertAttachments(c.dropFirst(11).split(separator: ",").map(String.init), at: (tv.string as NSString).length)
+            main.editor.saveNow()
+            return "ok"
+        case let c where c.hasPrefix("fold "):
+            let tv = main.editor.textView!
+            let r = (tv.string as NSString).range(of: String(c.dropFirst(5)))
+            guard r.location != NSNotFound else { return "no heading" }
+            tv.toggleFold((tv.string as NSString).lineRange(for: r).location)
+            return "folded \(tv.isFolded((tv.string as NSString).lineRange(for: r).location))"
+        case "pin": main.togglePin(nil); return "pinned \(main.editor.isPinned)"
+        case let c where c.hasPrefix("content "): main.sidebar.showContent(String(c.dropFirst(8))); return main.sidebar.listedNames().joined(separator: ", ")
+        case "listed": return main.sidebar.listedNames().joined(separator: ", ")
+        case "calendar": main.showCalendar(nil); return "ok"
+        case "map": main.showMap(nil); return "ok"
+        case "files": main.showAttachments(nil); return "ok"
+        case let c where c.hasPrefix("exportpdf "):
+            let storage = main.editor.textView.textStorage!
+            let ok = Exporter.pdf([(main.editor.entry.name, main.editor.date, DocumentCodec.markdown(from: storage))], vault: main.model.vault, to: URL(fileURLWithPath: String(c.dropFirst(10))))
+            return ok ? "ok" : "failed"
+        case let c where c.hasPrefix("transcribe "):
+            let name = String(c.dropFirst(11))
+            main.recorder.transcribe(main.model.vault.attachmentURL(named: name), name: name)
+            return "started"
+        case let c where c.hasPrefix("insert "):
+            let tv = main.editor.textView!
+            for ch in c.dropFirst(7) { tv.insertText(String(ch), replacementRange: tv.selectedRange()) }
+            return "ok"
+        case "tab": main.editor.textView.insertTab(nil); return NSStringFromRange(main.editor.textView.selectedRange())
+        case let c where c.hasPrefix("camerapdf "):
+            // What Continuity Camera's Scan Documents hands back: a PDF on a pasteboard.
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: String(c.dropFirst(10)))) else { return "no file" }
+            let pb = NSPasteboard(name: .init("unspool-test-camera"))
+            pb.clearContents()
+            pb.setData(data, forType: .pdf)
+            let tv = main.editor.textView!
+            let requestor = tv.validRequestor(forSendType: nil, returnType: .pdf)
+            return "requestor \(requestor != nil) read \(tv.readSelection(from: pb))"
+        case "audio":
+            guard let storage = main.editor.textView.textStorage else { return "?" }
+            var out = "no audio"
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, _, _ in
+                if let cell = (v as? NSTextAttachment)?.attachmentCell as? AudioAttachmentCell { out = "playing \(cell.isPlaying)" }
+            }
+            return out
+        case let c where c.hasPrefix("fragof "):
+            let tv = main.editor.textView!
+            let r = (tv.string as NSString).range(of: String(c.dropFirst(7)))
+            guard r.location != NSNotFound, let lm = tv.layoutManager else { return "no text" }
+            let g = lm.glyphIndexForCharacter(at: r.location)
+            return "frag \(NSStringFromRect(lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil))) used \(NSStringFromRect(lm.lineFragmentUsedRect(forGlyphAt: g, effectiveRange: nil))) total \(NSStringFromRect(lm.usedRect(for: tv.textContainer!)))"
+        case "frags":
+            let tv = main.editor.textView!
+            guard let lm = tv.layoutManager else { return "" }
+            var out: [String] = []
+            let ns = tv.string as NSString
+            lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(for: tv.textContainer!)) { rect, used, _, glyphs, _ in
+                let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                let text = ns.substring(with: chars).replacingOccurrences(of: "\n", with: "⏎").replacingOccurrences(of: "\u{FFFC}", with: "▣")
+                out.append("y\(Int(rect.minY)) h\(Int(rect.height)) w\(Int(used.width)) [\(text.prefix(24))]")
+            }
+            return out.joined(separator: "\n")
+        case "math": return main.editor.textView.mathAnswer.map { "\($0.at) \($0.text)" } ?? "none"
+        case "sel": return NSStringFromRange(main.editor.textView.selectedRange())
+        case let c where c.hasPrefix("caretafter "):
+            let tv = main.editor.textView!
+            let r = (tv.string as NSString).range(of: String(c.dropFirst(11)))
+            guard r.location != NSNotFound else { return "no text" }
+            tv.setSelectedRange(NSRange(location: NSMaxRange(r), length: 0))
+            return "ok"
+        case "videostate":
+            let pv = main.editor.textView.subviews.compactMap { $0 as? AVPlayerView }.first
+            return pv.map { "player \(NSStringFromRect($0.frame)) rate \($0.player?.rate ?? -1) t \(String(format: "%.1f", $0.player?.currentTime().seconds ?? -1))" } ?? "no player"
+        case let c where c.hasPrefix("scrollto "):
+            let tv = main.editor.textView!
+            let r = (tv.string as NSString).range(of: String(c.dropFirst(9)))
+            guard r.location != NSNotFound, let lm = tv.layoutManager, let tc = tv.textContainer else { return "no text" }
+            let rect = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil), in: tc)
+            tv.scroll(NSPoint(x: 0, y: max(0, rect.minY + tv.textContainerOrigin.y - 90)))
+            return "ok"
+        case let c where c.hasPrefix("clickcard "):
+            // clickcard <n> <fx> <fy>: a real click at a fraction of the n-th card (0-based).
+            let parts = c.dropFirst(10).split(separator: " ").compactMap { Double($0) }
+            guard parts.count == 3, let tv = main.editor.textView, let storage = tv.textStorage, let window = tv.window else { return "usage" }
+            var hits: [Int] = []
+            storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { v, r, _ in if v != nil { hits.append(r.location) } }
+            guard Int(parts[0]) < hits.count, let rect = main.editor.cardRect(at: hits[Int(parts[0])]) else { return "no card" }
+            let p = tv.convert(NSPoint(x: rect.minX + rect.width * parts[1], y: rect.minY + rect.height * parts[2]), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    NSApp.postEvent(e, atStart: false)
+                }
+            }
+            return "ok"
         case let c where c.hasPrefix("accent "):
             main.setAccent(String(c.dropFirst(7)))
             return "accent \(Settings.accent)"

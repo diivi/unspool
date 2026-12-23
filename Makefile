@@ -3,7 +3,7 @@
 #   make run        build and launch
 #   make install    install to /Applications (where Raycast, Spotlight and Launchpad look)
 #   make test       unit tests for the core library
-#   make release    Developer ID signed, notarized build.noindex/Unspool-<version>.dmg (VERSION=1.0)
+#   make release    Developer ID signed, notarized build.noindex/Unspool-<version>.dmg (VERSION=1.1)
 #   make ios          build the iPhone app (ios/, needs XcodeGen: brew install xcodegen)
 #   make ios-install  build it and install it on the iPhone (unlocked, paired). IPHONE=<udid> for another device
 # Rename the app:   make APP_NAME=Journal BUNDLE_ID=com.example.journal
@@ -11,7 +11,7 @@
 # one, a free Apple ID is enough). Without one the app is signed ad hoc and the desktop widgets are left out.
 
 APP_NAME  ?= Unspool
-VERSION   ?= 1.0
+VERSION   ?= 1.1
 BUILD_NUM := $(shell date +%s)
 BUNDLE_ID ?= in.divyansh.unspool
 SCHEME    ?= unspool
@@ -35,7 +35,7 @@ GITHUB_REPO ?= diivi/unspool
 FEED_URL  ?=
 SPARKLE   := .build/artifacts/sparkle/Sparkle
 # Under the hardened runtime each of these must be declared, or macOS refuses the request silently.
-APP_ENTITLEMENTS := <key>com.apple.security.automation.apple-events</key><true/><key>com.apple.security.personal-information.photos-library</key><true/><key>com.apple.security.personal-information.calendars</key><true/><key>com.apple.security.personal-information.location</key><true/>
+APP_ENTITLEMENTS := <key>com.apple.security.automation.apple-events</key><true/><key>com.apple.security.personal-information.photos-library</key><true/><key>com.apple.security.personal-information.calendars</key><true/><key>com.apple.security.personal-information.location</key><true/><key>com.apple.security.device.audio-input</key><true/>
 # Entitlements: the app group, when there is a team to name it.
 define entitlements
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>%s%s</dict></plist>\n' \

@@ -2,6 +2,7 @@ import AppKit
 import UnspoolCore
 import CoreLocation
 import EventKit
+import AVFoundation
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
@@ -28,11 +29,13 @@ enum PhotoSource {
 
     static func photos(in day: DateInterval, limit: Int = 48) -> [PHAsset] {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@", day.start as NSDate, day.end as NSDate)
+        // Photos and videos.
+        options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@ AND (mediaType == %d OR mediaType == %d)",
+                                        day.start as NSDate, day.end as NSDate, PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         options.fetchLimit = limit
         var out: [PHAsset] = []
-        PHAsset.fetchAssets(with: .image, options: options).enumerateObjects { asset, _, _ in out.append(asset) }
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, _ in out.append(asset) }
         return out
     }
 
@@ -58,6 +61,28 @@ enum PhotoSource {
         PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, _ in
             let jpeg = data.flatMap { Self.encodeJPEG($0) }
             DispatchQueue.main.async { MainActor.assumeIsolated { done(jpeg) } }
+        }
+    }
+
+    /// A video from Photos as a .mov in a temporary folder, as recorded (no re-encoding), without
+    /// where it was filmed (like photos, location isn't copied). Slow-mo and edits are rendered.
+    static func video(_ asset: PHAsset, _ done: @escaping @MainActor (URL?) -> Void) {
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.version = .current
+        options.deliveryMode = .highQualityFormat
+        PHImageManager.default().requestExportSession(forVideo: asset, options: options, exportPreset: AVAssetExportPresetPassthrough) { session, _ in
+            guard let session else { DispatchQueue.main.async { MainActor.assumeIsolated { done(nil) } }; return }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("video.mov")
+            session.outputURL = url
+            session.outputFileType = .mov
+            session.metadataItemFilter = .forSharing()
+            session.exportAsynchronously {
+                let ok = session.status == .completed
+                DispatchQueue.main.async { MainActor.assumeIsolated { done(ok ? url : nil) } }
+            }
         }
     }
 

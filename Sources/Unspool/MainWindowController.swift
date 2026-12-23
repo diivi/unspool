@@ -819,6 +819,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         m.addItem(menuItem("Memories of This Day", "calendar", #selector(showMemories(_:)), "m", [.command, .shift]))
         m.addItem(menuItem("What's Playing", "music.note", #selector(insertNowPlaying(_:)), "p", [.command, .shift]))
         m.addItem(menuItem("Photo or File…", "photo", #selector(attachFile(_:)), "a", [.command, .shift]))
+        m.addItem(menuItem(recorder.isRecording ? "Stop Recording" : "Record Audio", "mic", #selector(recordAudio(_:)), "r", [.command, .shift]))
+        // Take Photo, Scan Documents, Add Sketch on a nearby iPhone or iPad. macOS only wires up the
+        // File menu's item (at launch), so the + menu borrows that one while it's open.
+        if let camera = CameraMenuItem.borrow() {
+            camera.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+            m.addItem(camera)
+        }
         let mood = menuItem("Mood", "face.smiling", nil)
         let moods = NSMenu()
         // Health's seven steps, best first.
@@ -851,10 +858,109 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         popover.show(below: view)
     }
 
+    private(set) lazy var recorder = VoiceRecorder(host: self)
+
+    @objc func recordAudio(_ sender: Any?) {
+        #if UNSPOOL_HARNESS
+        if ProcessInfo.processInfo.environment["UNSPOOL_CLIPS"] == "1" { return }
+        #endif
+        recorder.toggle()
+    }
+
+    // MARK: Print and export
+
+    private var currentNote: (name: String, date: Date, body: String)? {
+        guard let storage = editor.textView.textStorage else { return nil }
+        return (editor.entry.name, editor.date, DocumentCodec.markdown(from: storage))
+    }
+
+    @objc func printNote(_ sender: Any?) {
+        guard let note = currentNote else { return }
+        Exporter.printNotes([note], vault: model.vault, in: window)
+    }
+
+    @objc func exportPDF(_ sender: Any?) {
+        guard let note = currentNote, let window else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = note.name + ".pdf"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            if !Exporter.pdf([note], vault: self.model.vault, to: url) { NSSound.beep() } else { self.editor.flash("Exported") }
+        }
+    }
+
+    @objc func exportMarkdown(_ sender: Any?) {
+        guard let window, let storage = editor.textView.textStorage else { return }
+        editor.saveNow()
+        let name = editor.entry.name
+        let text = editor.entry.url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? DocumentCodec.markdown(from: storage)
+        let embeds = DocumentCodec.embeds(in: storage)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.nameFieldStringValue = name + ".md"
+        panel.message = embeds.isEmpty ? "" : "Its \(embeds.count) attachment\(embeds.count == 1 ? "" : "s") go in an attachments folder beside it."
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            do { try Exporter.markdown(name: name, text: text, embeds: embeds, vault: self.model.vault, to: url); self.editor.flash("Exported") }
+            catch { NSSound.beep() }
+        }
+    }
+
+    /// Every journal note between two dates, oldest first, in one PDF.
+    @objc func exportJournal(_ sender: Any?) {
+        guard let window else { return }
+        editor.saveNow()
+        let range = DateRangeAccessory()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = "Journal.pdf"
+        panel.accessoryView = range
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            let cal = Calendar.current
+            let start = cal.startOfDay(for: min(range.from.dateValue, range.to.dateValue))
+            let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: max(range.from.dateValue, range.to.dateValue)))!
+            let notes = self.model.vault.entries
+                .filter { $0.kind == .journal && $0.created >= start && $0.created < end }
+                .sorted { $0.created < $1.created }
+                .compactMap { m -> (name: String, date: Date, body: String)? in
+                    guard let text = try? String(contentsOf: m.url, encoding: .utf8) else { return nil }
+                    return (m.name, m.created, FrontmatterCodec.split(text).1)
+                }
+            guard !notes.isEmpty else { self.editor.flash("No notes in those days"); return }
+            if !Exporter.pdf(notes, vault: self.model.vault, to: url) { NSSound.beep() } else {
+                self.editor.flash("Exported \(notes.count) note\(notes.count == 1 ? "" : "s")")
+            }
+        }
+    }
+
+    @objc func showCalendar(_ sender: Any?) { LookBackWindows.shared.showCalendar(host: self) }
+    @objc func showMap(_ sender: Any?) { LookBackWindows.shared.showMap(host: self) }
+    @objc func showAttachments(_ sender: Any?) { LookBackWindows.shared.showAttachments(host: self) }
+
+    @objc func togglePin(_ sender: Any?) {
+        editor.setPinned(!editor.isPinned)
+        sidebar.reload()
+    }
+
+    /// The sidebar's Pin to Top / Unpin, for any note (the open one goes through the editor so its
+    /// next save keeps the pin).
+    func setPinned(_ pinned: Bool, meta: EntryMeta) {
+        if editor.entry.url == meta.url {
+            editor.setPinned(pinned)
+        } else {
+            do { try model.vault.setPinned(pinned, at: meta.url) } catch { NSSound.beep() }
+            model.indexDidChange()
+        }
+        sidebar.reload()
+    }
+
     func makeTitleMenu() -> NSMenu {
         let m = NSMenu()
         m.addItem(menuItem("Rename…", "pencil", #selector(renameCurrent(_:)), "r"))
         m.addItem(menuItem("Change Date…", "calendar", #selector(changeDate(_:)), ""))
+        m.addItem(menuItem(editor.isPinned ? "Unpin" : "Pin to Top", editor.isPinned ? "pin.slash" : "pin", #selector(togglePin(_:)), ""))
         m.addItem(menuItem("Show in Finder", "folder", #selector(revealInFinder(_:)), "r", [.command, .option]))
         m.addItem(.separator())
         m.addItem(menuItem("Move to Trash", "trash", #selector(moveToTrash(_:)), "\u{8}"))
@@ -867,6 +973,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         guard let name = (sender as? NSMenuItem)?.representedObject as? String,
               let step = MoodScale.steps.first(where: { $0.name == name }) else { return }
         editor.insertLine(MoodScale.tag(name))
+        // Only the iPhone app's own folder has an iPhone to pick the mood up.
+        guard WelcomeWindowController.isAppContainer(model.vault.root) else { return }
         do {
             try MoodQueue.add(PendingMood(valence: step.valence), in: MoodQueue.folder(in: model.vault))
             editor.flash("Your iPhone will add this mood to Health")
@@ -922,5 +1030,77 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSMenuIt
         case "memories": showMemories(nil)
         default: editor.openToday()
         }
+    }
+}
+
+/// Continuity Camera when the editor isn't focused (say the sidebar list has focus and the + menu
+/// is opened): the window controller is still in the responder chain, so it takes the photo or
+/// scan and puts it where the note's caret was.
+extension MainWindowController: @preconcurrency NSServicesMenuRequestor {
+    private static let cameraTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .pdf, .init("public.jpeg"), .init("public.heic")]
+
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if let returnType, Self.cameraTypes.contains(returnType) { return self }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard pboard.availableType(from: Self.cameraTypes) != nil else { return false }
+        return editor.importPasteboard(pboard, at: editor.textView.selectedRange().location)
+    }
+}
+
+
+/// The File menu's "Insert from iPhone or iPad", which macOS fills with nearby devices. A menu item
+/// lives in one menu at a time: `borrow` takes it out for the + menu, `giveBack` returns it.
+@MainActor
+enum CameraMenuItem {
+    private static weak var home: NSMenu?
+    private static var index = 0
+    /// Strong: while borrowed, the + menu clearing its items must not free it.
+    private static var borrowed: NSMenuItem?
+
+    private static func find(_ menu: NSMenu?) -> NSMenuItem? {
+        for i in menu?.items ?? [] {
+            if i.identifier == NSMenuItem.importFromDeviceIdentifier { return i }
+            if let found = find(i.submenu) { return found }
+        }
+        return nil
+    }
+
+    static func borrow() -> NSMenuItem? {
+        giveBack()
+        guard let found = find(NSApp.mainMenu), let menu = found.menu else { return nil }
+        home = menu
+        index = menu.index(of: found)
+        borrowed = found
+        menu.removeItem(found)
+        found.title = "From iPhone or iPad"
+        return found
+    }
+
+    static func giveBack() {
+        guard let found = borrowed else { return }
+        borrowed = nil
+        found.menu?.removeItem(found)
+        found.image = nil
+        found.title = "Insert from iPhone or iPad"
+        if let home { home.insertItem(found, at: min(index, home.numberOfItems)) }
+    }
+
+    /// The menu bar asks macOS's device controller to list nearby iPhones and iPads when a menu
+    /// opens; a pop-up menu doesn't, so the + menu asks it the same way (if this macOS still has it).
+    /// Asking at launch and on coming to the front also starts the search, so the list is ready.
+    static func fill(_ menu: NSMenu? = nil) {
+        guard let item = borrowed ?? find(NSApp.mainMenu), let controller = item.target as? NSObject,
+              let target = menu ?? item.menu else { return }
+        let sel = NSSelectorFromString("updateMenu:withEvent:withFlags:")
+        guard controller.responds(to: sel), let imp = controller.method(for: sel) else { return }
+        typealias Update = @convention(c) (AnyObject, Selector, NSMenu, NSEvent?, Int) -> Void
+        unsafeBitCast(imp, to: Update.self)(controller, sel, target, NSApp.currentEvent, 0)
+    }
+
+    static func retitle() {
+        find(NSApp.mainMenu)?.title = "Insert from iPhone or iPad"
     }
 }

@@ -40,4 +40,4 @@ make test
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE): free to use, change and share, not to sell.
+[MIT](LICENSE). The word list for autocorrect has its own license, in `Resources/common-words-LICENSE.txt`.

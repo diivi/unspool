@@ -22,7 +22,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     /// "#work ✕" while the list is filtered to one tag.
     private let tagChip = BarButton("", target: nil, action: nil)
     /// Filters the list by a tag (a menu of every tag).
-    private let tagButton = BarButton("Tags", leadingSymbol: "number", target: nil, action: nil)
+    private let tagButton = BarButton("Filter", leadingSymbol: "line.3.horizontal.decrease", target: nil, action: nil)
     private let newHabitButton = BarButton("New Goal", leadingSymbol: "plus", target: nil, action: nil)
     private let table = SidebarTable()
     /// Names and previews match at once; whole notes are searched on disk (nothing kept in memory).
@@ -53,6 +53,8 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     private var mode: Mode { [.journal, .people, .habits][max(0, min(2, kindControl.selectedSegment))] }
     /// The tag the list is filtered to (any kind of note); nil for no filter.
     private var selectedTag: String?
+    /// "pinned", or one of `Vault.contentKinds` ("photos", "places", …): only notes with that in them.
+    private var contentFilter: String?
 
     var kind: EntryKind { mode == .people ? .person : mode == .habits ? .habit : .journal }
 
@@ -226,8 +228,8 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         let habits = mode == .habits
         sortPopup.isHidden = habits
         newHabitButton.isHidden = !habits
-        tagButton.isHidden = habits || selectedTag != nil
-        tagChip.isHidden = habits || selectedTag == nil
+        tagButton.isHidden = habits || selectedTag != nil || contentFilter != nil
+        tagChip.isHidden = habits || (selectedTag == nil && contentFilter == nil)
 
         var list: [EntryMeta]
         if !habits, let tag = selectedTag {
@@ -237,6 +239,9 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         }
         if let filter {
             list = list.filter { filter.contains($0.created) || filter.contains($0.updated) }
+        }
+        if !habits, let c = contentFilter {
+            list = list.filter { c == "pinned" ? $0.pinned : $0.contents.contains(c) }
         }
         if let prefix = tagQuery {
             // "#gy" in search: notes with a tag starting that way.
@@ -258,7 +263,10 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             rows = list.map { .entry($0) }
         } else {
-            rows = Self.group(list, by: Settings.sort, log: mode == .journal ? model.activity.log : nil)
+            // Pinned notes sit in their own group on top (unless that's all the list shows).
+            let pinned = contentFilter == "pinned" ? [] : list.filter(\.pinned)
+            rows = Self.group(pinned.isEmpty ? list : list.filter { !$0.pinned }, by: Settings.sort, log: mode == .journal ? model.activity.log : nil)
+            if !pinned.isEmpty { rows.insert(contentsOf: [.header(title: "Pinned", detail: "")] + pinned.map { .entry($0) }, at: 0) }
         }
         if let open = host?.editor.entry, open.url == nil, open.kind == kind, !habits,
            query.isEmpty, filter == nil, selectedTag == nil {
@@ -287,7 +295,8 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         // Nothing to sort or filter yet: no sort menu, and Tags only once there are tags.
         let nothingYet = rows.isEmpty && query.isEmpty && filter == nil && selectedTag == nil
         sortPopup.isHidden = habits || nothingYet
-        tagButton.isHidden = habits || selectedTag != nil || nothingYet || vault.tagCounts().isEmpty
+        tagButton.isHidden = habits || selectedTag != nil || contentFilter != nil || nothingYet
+            || (vault.tagCounts().isEmpty && !vault.entries.contains { !$0.contents.isEmpty || $0.pinned })
         syncSelection()
     }
 
@@ -413,6 +422,15 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         let new = NSMenuItem(title: "New Goal…", action: #selector(newHabitClicked(_:)), keyEquivalent: "")
         new.target = self
         menu.addItem(new)
+        menu.addItem(.separator())
+        for (title, symbol, action) in [("Calendar", "calendar", #selector(MainWindowController.showCalendar(_:))),
+                                        ("Map", "map", #selector(MainWindowController.showMap(_:))),
+                                        ("All Attachments", "square.grid.2x2", #selector(MainWindowController.showAttachments(_:)))] {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            i.target = host
+            i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(i)
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: chartTitle.bounds.maxY + 4), in: chartTitle)
     }
 
@@ -650,6 +668,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         guard isViewLoaded else { return }
         if mode == .habits { kindControl.selectedSegment = 0 }
         selectedTag = TagParser.key(key)
+        contentFilter = nil
         let name = model.vault.tagCounts().first { $0.key == selectedTag }?.name ?? key
         tagChip.label = "#\(name)  ✕"
         reload()
@@ -666,8 +685,29 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
     /// Every tag, parents first with their children indented, and how many notes have it.
     @objc private func showTagMenu(_ sender: Any?) {
         let menu = NSMenu()
+        // What's in the notes (Journal's filters), then tags.
+        let notes = model.vault.entries.filter { $0.kind == kind }
+        var kinds: [(String, String, String)] = []
+        if notes.contains(where: \.pinned) { kinds.append(("pinned", "Pinned", "pin")) }
+        let symbols = ["photos": "photo", "videos": "video", "audio": "waveform", "pdfs": "doc.richtext",
+                       "places": "mappin.and.ellipse", "songs": "music.note", "moods": "face.smiling"]
+        for (key, title) in Vault.contentKinds where notes.contains(where: { $0.contents.contains(key) }) {
+            kinds.append((key, title, symbols[key] ?? "circle"))
+        }
+        for (key, title, symbol) in kinds {
+            let count = notes.filter { key == "pinned" ? $0.pinned : $0.contents.contains(key) }.count
+            let item = NSMenuItem(title: "", action: #selector(contentPicked(_:)), keyEquivalent: "")
+            let s = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 13)])
+            s.append(NSAttributedString(string: "  \(count)", attributes: [.font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+            item.attributedTitle = s
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = self
+            item.representedObject = key
+            menu.addItem(item)
+        }
         let tags = model.vault.tagCounts()
-        if tags.isEmpty {
+        if !kinds.isEmpty, !tags.isEmpty { menu.addItem(.separator()) }
+        if tags.isEmpty, kinds.isEmpty {
             let none = NSMenuItem(title: "No tags yet. Type #topic in a note.", action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
@@ -691,6 +731,32 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
 
     @objc private func clearTag(_ sender: Any?) {
         selectedTag = nil
+        contentFilter = nil
+        reload()
+    }
+
+    #if UNSPOOL_HARNESS
+    func listedNames() -> [String] {
+        rows.map { row -> String in
+            if case .header(let title, _) = row { return "[\(title)]" }
+            return row.entry?.name ?? "?"
+        }
+    }
+    #endif
+
+    @objc private func contentPicked(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        showContent(key)
+    }
+
+    /// Only notes with photos (or videos, places, … or pinned ones).
+    func showContent(_ key: String) {
+        guard isViewLoaded else { return }
+        if mode == .habits { kindControl.selectedSegment = 0 }
+        selectedTag = nil
+        contentFilter = key
+        let title = key == "pinned" ? "Pinned" : Vault.contentKinds.first { $0.key == key }?.title ?? key
+        tagChip.label = "\(title)  ✕"
         reload()
     }
 
@@ -829,6 +895,12 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
             menu.addItem(item)
             menu.addItem(.separator())
         }
+        if meta.kind != .habit {
+            let pin = NSMenuItem(title: meta.pinned ? "Unpin" : "Pin to Top", action: #selector(menuPin(_:)), keyEquivalent: "")
+            pin.target = self
+            pin.representedObject = meta.url
+            menu.addItem(pin)
+        }
         for (title, action) in [("Rename…", #selector(menuRename(_:))), ("Show in Finder", #selector(menuReveal(_:))),
                                 ("Move to Trash", #selector(menuTrash(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -843,6 +915,7 @@ final class SidebarViewController: NSViewController, NSTableViewDataSource, NSTa
         return model.vault.entry(at: url)
     }
 
+    @objc private func menuPin(_ sender: Any?) { if let m = meta(from: sender) { host?.setPinned(!m.pinned, meta: m) } }
     @objc private func menuRename(_ sender: Any?) { if let m = meta(from: sender) { host?.renameEntry(m) } }
     @objc private func menuReveal(_ sender: Any?) {
         if let m = meta(from: sender) { NSWorkspace.shared.activateFileViewerSelecting([m.url]) }

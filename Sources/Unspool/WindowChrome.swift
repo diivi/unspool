@@ -91,6 +91,12 @@ extension WindowToolbar: NSMenuDelegate {
             item.menu?.removeItem(item)
             menu.addItem(item)
         }
+        CameraMenuItem.fill(menu)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        // Wait for the chosen item's action to run before the camera item goes back to the File menu.
+        DispatchQueue.main.async { CameraMenuItem.giveBack() }
     }
 }
 

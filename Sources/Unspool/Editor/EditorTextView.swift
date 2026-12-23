@@ -123,8 +123,29 @@ final class EditorTextView: NSTextView {
 
     // MARK: Placeholder
 
+    // MARK: Math results
+
+    /// A sum's answer shown in grey right after the "=" just typed (Apple Notes' Math Results).
+    /// Tab puts it in the text; anything else lets it go.
+    var mathAnswer: (at: Int, text: String)? {
+        didSet { if oldValue?.at != mathAnswer?.at || oldValue?.text != mathAnswer?.text { needsDisplay = true } }
+    }
+
+    private func drawMathAnswer() {
+        guard let answer = mathAnswer, answer.at > 0, answer.at <= (string as NSString).length,
+              let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return }
+        let glyph = lm.glyphIndexForCharacter(at: answer.at - 1)
+        let rect = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+        let frag = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let font = storage.attribute(.font, at: answer.at - 1, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 16)
+        let baseline = frag.minY + lm.location(forGlyphAt: glyph).y
+        let s = NSAttributedString(string: answer.text, attributes: [.font: font, .foregroundColor: Theme.secondary.withAlphaComponent(0.8)])
+        s.draw(at: NSPoint(x: textContainerOrigin.x + rect.maxX + 1, y: textContainerOrigin.y + baseline - font.ascender))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        drawMathAnswer()
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [
             .font: placeholderFont,
@@ -207,6 +228,12 @@ final class EditorTextView: NSTextView {
             }
             return
         }
+        let clicked = convert(event.locationInWindow, from: nil)
+        if let start = headingLine(at: clicked), let rect = chevronRect(lineStart: start),
+           rect.insetBy(dx: -6, dy: -6).contains(clicked) || (isFolded(start) && isOnFoldPill(start, clicked)) {
+            toggleFold(start)
+            return
+        }
         if !event.modifierFlags.contains(.command), let edge = resizeEdge(at: convert(event.locationInWindow, from: nil)) {
             dragCardWidth(from: (edge.index, edge.rect), event: event)
             return
@@ -241,7 +268,7 @@ final class EditorTextView: NSTextView {
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         guard chars.length > 0 else { return }
         storage.enumerateAttribute(.unspoolQuote, in: chars) { value, range, _ in
-            guard value != nil else { return }
+            guard value != nil, storage.attribute(.unspoolFolded, at: range.location, effectiveRange: nil) == nil else { return }
             // Measure from the first visible character: hidden "> " glyphs have no real position.
             var first = range.location
             while first < NSMaxRange(range) - 1, storage.attribute(.unspoolMarkup, at: first, effectiveRange: nil) != nil,
@@ -257,6 +284,233 @@ final class EditorTextView: NSTextView {
             NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
         }
         drawTagPills(chars, lm, storage, origin)
+        drawTableLines(chars, lm, storage, origin)
+        drawFoldChevrons(chars, lm, storage, origin)
+    }
+
+    // MARK: Folding headings
+
+    /// The "•••" pill after a folded heading (clicking it unfolds too).
+    private func isOnFoldPill(_ start: Int, _ point: NSPoint) -> Bool {
+        guard let lm = layoutManager else { return false }
+        let used = lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)
+        let pill = NSRect(x: textContainerOrigin.x + used.maxX + 6, y: textContainerOrigin.y + used.midY - 12, width: 44, height: 24)
+        return pill.contains(point)
+    }
+
+    /// The heading line under the mouse, which shows its fold chevron.
+    private var hoveredHeading: Int? {
+        didSet { if oldValue != hoveredHeading { needsDisplay = true } }
+    }
+
+    /// 1–6 for a "# " … "###### " line starting at `start`, else nil.
+    func headingLevel(at start: Int) -> Int? {
+        let ns = string as NSString
+        var n = 0
+        while start + n < ns.length, ns.character(at: start + n) == 35, n < 7 { n += 1 }
+        guard (1...6).contains(n), start + n < ns.length, ns.character(at: start + n) == 32 else { return nil }
+        return n
+    }
+
+    /// What a heading folds: the lines after it, up to the next heading as big or bigger.
+    func foldSection(of start: Int) -> NSRange? {
+        guard let level = headingLevel(at: start) else { return nil }
+        let ns = string as NSString
+        let first = NSMaxRange(ns.lineRange(for: NSRange(location: start, length: 0)))
+        var i = first
+        while i < ns.length {
+            if let l = headingLevel(at: i), l <= level { break }
+            i = NSMaxRange(ns.lineRange(for: NSRange(location: i, length: 0)))
+        }
+        // Keep the line break before the next heading, so it stays on its own line.
+        var end = i
+        if end < ns.length || (end > first && ns.character(at: end - 1) == 10) { end = max(first, end - 1) }
+        return end > first ? NSRange(location: first, length: end - first) : nil
+    }
+
+    /// Called after a heading is folded or unfolded by hand (the editor remembers it).
+    var onFoldsChanged: (() -> Void)?
+
+    func isFolded(_ start: Int) -> Bool {
+        guard let storage = textStorage, start < storage.length else { return false }
+        return storage.attribute(.unspoolFoldHead, at: start, effectiveRange: nil) != nil
+    }
+
+    func toggleFold(_ start: Int) {
+        setFold(start, !isFolded(start))
+        onFoldsChanged?()
+    }
+
+    /// Folds or unfolds the heading starting at `start`. Folding isn't an edit: no undo, nothing saved.
+    func setFold(_ start: Int, _ on: Bool, refresh: Bool = true) {
+        guard let storage = textStorage, start < storage.length, headingLevel(at: start) != nil else { return }
+        if on { storage.addAttribute(.unspoolFoldHead, value: true, range: NSRange(location: start, length: 1)) }
+        else { storage.removeAttribute(.unspoolFoldHead, range: NSRange(location: start, length: 1)) }
+        if refresh { refreshFolds() }
+    }
+
+    /// The folded headings, as their lines ("## Money"), top to bottom.
+    var foldedHeadings: [String] {
+        guard let storage = textStorage else { return [] }
+        let ns = string as NSString
+        var out: [String] = []
+        storage.enumerateAttribute(.unspoolFoldHead, in: NSRange(location: 0, length: storage.length)) { v, r, _ in
+            guard v != nil, headingLevel(at: r.location) != nil else { return }
+            out.append(ns.substring(with: ns.lineRange(for: NSRange(location: r.location, length: 0))).trimmingCharacters(in: .newlines))
+        }
+        return out
+    }
+
+    /// Folds the headings whose lines match `lines` (when a note opens).
+    func applyFolds(_ lines: [String]) {
+        guard !lines.isEmpty else { return }
+        let wanted = Set(lines)
+        let ns = string as NSString
+        var i = 0
+        while i < ns.length {
+            let line = ns.lineRange(for: NSRange(location: i, length: 0))
+            if headingLevel(at: i) != nil, wanted.contains(ns.substring(with: line).trimmingCharacters(in: .newlines)) { setFold(i, true, refresh: false) }
+            i = NSMaxRange(line)
+        }
+        refreshFolds()
+    }
+
+    /// Hides exactly what the folded headings cover (a fold inside a fold stays folded inside it), and
+    /// forgets folds whose heading is gone. Only re-lays out when something changed.
+    func refreshFolds() {
+        guard let storage = textStorage, let lm = layoutManager else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        var gone: [NSRange] = []
+        var hidden = IndexSet()
+        storage.enumerateAttribute(.unspoolFoldHead, in: all) { v, r, _ in
+            guard v != nil else { return }
+            let lineStart = (string as NSString).lineRange(for: NSRange(location: r.location, length: 0)).location
+            if lineStart != r.location || headingLevel(at: r.location) == nil { gone.append(r); return }
+            if let section = foldSection(of: r.location) { hidden.insert(integersIn: section.location..<NSMaxRange(section)) }
+        }
+        for r in gone { storage.removeAttribute(.unspoolFoldHead, range: r) }
+        var now = IndexSet()
+        storage.enumerateAttribute(.unspoolFolded, in: all) { v, r, _ in
+            if v != nil { now.insert(integersIn: r.location..<NSMaxRange(r)) }
+        }
+        guard now != hidden else { return }
+        let changed = now.symmetricDifference(hidden)
+        storage.beginEditing()
+        storage.removeAttribute(.unspoolFolded, range: all)
+        for r in hidden.rangeView { storage.addAttribute(.unspoolFolded, value: true, range: NSRange(location: r.lowerBound, length: r.count)) }
+        storage.endEditing()
+        if let first = changed.first, let last = changed.last {
+            let span = (string as NSString).paragraphRange(for: NSRange(location: first, length: last - first + 1))
+            lm.invalidateGlyphs(forCharacterRange: span, changeInLength: 0, actualCharacterRange: nil)
+            lm.invalidateLayout(forCharacterRange: span, actualCharacterRange: nil)
+        }
+        // The caret mustn't sit inside hidden text.
+        let caret = selectedRange().location
+        if hidden.contains(caret), caret > 0 {
+            var line = caret
+            while line > 0, hidden.contains(line) { line -= 1 }
+            setSelectedRange(NSRange(location: line, length: 0))
+        }
+        needsDisplay = true
+    }
+
+    /// Folded text whose heading is gone (deleted or changed) comes back.
+    func unfoldOrphans() { refreshFolds() }
+
+    /// The chevron's square beside a heading line.
+    private func chevronRect(lineStart: Int) -> NSRect? {
+        guard let lm = layoutManager, lineStart < (string as NSString).length else { return nil }
+        let glyph = lm.glyphIndexForCharacter(at: lineStart)
+        let frag = lm.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        let size: CGFloat = 16
+        return NSRect(x: textContainerOrigin.x - size - 10, y: textContainerOrigin.y + frag.midY - size / 2, width: size, height: size)
+    }
+
+    private func headingLine(at point: NSPoint) -> Int? {
+        guard let lm = layoutManager, let tc = textContainer, (string as NSString).length > 0 else { return nil }
+        let p = NSPoint(x: max(point.x, textContainerOrigin.x + 2) - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        let glyph = lm.glyphIndex(for: p, in: tc)
+        let frag = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        guard p.y >= frag.minY - 2, p.y <= frag.maxY + 2 else { return nil }
+        let char = lm.characterIndexForGlyph(at: glyph)
+        let start = (string as NSString).lineRange(for: NSRange(location: char, length: 0)).location
+        return headingLevel(at: start) != nil && foldSection(of: start) != nil ? start : nil
+    }
+
+    private func drawFoldChevrons(_ chars: NSRange, _ lm: NSLayoutManager, _ storage: NSTextStorage, _ origin: NSPoint) {
+        let ns = string as NSString
+        var starts: Set<Int> = []
+        if let h = hoveredHeading { starts.insert(h) }
+        storage.enumerateAttribute(.unspoolFoldHead, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            // Folded headings show their ▸, unless they're themselves inside a fold.
+            if value != nil, storage.attribute(.unspoolFolded, at: range.location, effectiveRange: nil) == nil { starts.insert(range.location) }
+        }
+        _ = ns
+        for start in starts where start < ns.length {
+            guard headingLevel(at: start) != nil, let rect = chevronRect(lineStart: start) else { continue }
+            let folded = isFolded(start)
+            let image = NSImage(systemSymbolName: folded ? "chevron.right" : "chevron.down", accessibilityDescription: folded ? "Unfold" : "Fold")?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [Theme.secondary])))
+            image?.draw(in: rect.insetBy(dx: 2, dy: 2), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            if folded, let used = Optional(lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: start), effectiveRange: nil)) {
+                // "…" after a folded heading: there's more here.
+                let dots = NSAttributedString(string: "•••", attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: Theme.tertiary])
+                let s = dots.size()
+                let pill = NSRect(x: origin.x + used.maxX + 10, y: origin.y + used.midY - 9, width: s.width + 14, height: 18)
+                Theme.codeBackground.setFill()
+                NSBezierPath(roundedRect: pill, xRadius: 9, yRadius: 9).fill()
+                dots.draw(at: NSPoint(x: pill.minX + 7, y: pill.midY - s.height / 2))
+            }
+        }
+    }
+
+    /// Tables, like Apple Notes': a rounded border, a line between every row and column, and the
+    /// header row lightly filled. The lines go where the (invisible) pipes are.
+    private func drawTableLines(_ chars: NSRange, _ lm: NSLayoutManager, _ storage: NSTextStorage, _ origin: NSPoint) {
+        var touched = false
+        storage.enumerateAttribute(.unspoolTable, in: chars, options: .longestEffectiveRangeNotRequired) { v, _, stop in
+            if v != nil { touched = true; stop.pointee = true }
+        }
+        guard touched else { return }
+        let ns = string as NSString
+        let span = MarkdownStyler.widenToTables(ns, chars)
+        let border = Theme.secondary.withAlphaComponent(0.35)
+        for block in MarkdownStyler.tables(in: ns, range: span) where storage.attribute(.unspoolFolded, at: block[0].location, effectiveRange: nil) == nil {
+            func frag(_ line: NSRange) -> NSRect {
+                lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: line.location), effectiveRange: nil).offsetBy(dx: origin.x, dy: origin.y)
+            }
+            // Column edges: the header's pipes.
+            var xs: [CGFloat] = []
+            let header = block[0]
+            for i in header.location..<NSMaxRange(header) where ns.character(at: i) == 124 {
+                let g = lm.glyphRange(forCharacterRange: NSRange(location: i, length: 1), actualCharacterRange: nil)
+                let r = lm.boundingRect(forGlyphRange: g, in: textContainer!)
+                xs.append((origin.x + r.midX).rounded() + 0.5)
+            }
+            guard xs.count >= 2 else { continue }
+            let top = frag(block[0]).minY, bottom = frag(block[block.count - 1]).maxY
+            let rule = frag(block[1]).midY.rounded() + 0.5
+            let outer = NSRect(x: xs[0], y: top, width: xs[xs.count - 1] - xs[0], height: bottom - top)
+            let shape = NSBezierPath(roundedRect: outer, xRadius: 6, yRadius: 6)
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            Theme.codeBackground.setFill()
+            NSRect(x: outer.minX, y: top, width: outer.width, height: rule - top).fill()
+            border.setStroke()
+            let grid = NSBezierPath()
+            grid.lineWidth = 1
+            for x in xs.dropFirst().dropLast() { grid.move(to: NSPoint(x: x, y: top)); grid.line(to: NSPoint(x: x, y: bottom)) }
+            grid.move(to: NSPoint(x: outer.minX, y: rule)); grid.line(to: NSPoint(x: outer.maxX, y: rule))
+            for line in block.dropFirst(2).dropLast() {
+                let y = frag(line).maxY.rounded() + 0.5
+                grid.move(to: NSPoint(x: outer.minX, y: y)); grid.line(to: NSPoint(x: outer.maxX, y: y))
+            }
+            grid.stroke()
+            NSGraphicsContext.restoreGraphicsState()
+            shape.lineWidth = 1
+            border.setStroke()
+            shape.stroke()
+        }
     }
 
     /// A soft rounded pill behind each #tag, sized to the tag's font (split across wrapped lines).
@@ -348,6 +602,7 @@ final class EditorTextView: NSTextView {
             return
         }
         let point = convert(event.locationInWindow, from: nil)
+        hoveredHeading = headingLine(at: point)
         updateRemoveButton(at: point)
         if resizeEdge(at: point) != nil { NSCursor.resizeLeftRight.set(); return }
         super.mouseMoved(with: event)
@@ -458,7 +713,8 @@ final class EditorTextView: NSTextView {
     private func resizeEdge(at point: NSPoint) -> (index: Int, rect: NSRect)? {
         guard Settings.cardLayout != "full", let hit = card(at: point), hit.rect.height >= 44 else { return nil }
         let a = textStorage?.attribute(.attachment, at: hit.index, effectiveRange: nil) as? NSTextAttachment
-        guard a?.attachmentCell is CardCell || a?.attachmentCell is ImageAttachmentCell else { return nil }
+        guard a?.attachmentCell is CardCell || a?.attachmentCell is ImageAttachmentCell
+            || a?.attachmentCell is VideoAttachmentCell || a?.attachmentCell is GalleryCell else { return nil }
         return abs(point.x - hit.rect.maxX) <= 6 ? hit : nil
     }
 
@@ -557,6 +813,20 @@ final class EditorTextView: NSTextView {
     }
 
     // MARK: Pasteboard (attachments, markdown copy)
+
+    /// Continuity Camera (Take Photo, Scan Documents, Add Sketch from an iPhone or iPad): the text view
+    /// says it takes pictures and PDFs, and what comes back goes in like a paste.
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        if let returnType, Self.cameraTypes.contains(returnType), onImportPasteboard != nil { return self }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    private static let cameraTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .pdf, .init("public.jpeg"), .init("public.heic")]
+
+    override func readSelection(from pboard: NSPasteboard) -> Bool {
+        if let handler = onImportPasteboard, pboard.availableType(from: Self.cameraTypes) != nil, handler(pboard, selectedRange().location) { return true }
+        return super.readSelection(from: pboard)
+    }
 
     override func paste(_ sender: Any?) {
         if pasteLinkOverSelection(from: .general) { return }
@@ -692,7 +962,21 @@ final class EditorTextView: NSTextView {
         onDidInsertText?()
     }
 
+    /// Tab / ⇧Tab in a table: next or previous cell (the editor answers; false outside tables).
+    var onTableTab: ((Bool) -> Bool)?
+
+    override func insertBacktab(_ sender: Any?) {
+        if onTableTab?(false) == true { return }
+        super.insertBacktab(sender)
+    }
+
     override func insertTab(_ sender: Any?) {
+        if mathAnswer == nil, onTableTab?(true) == true { return }
+        if let answer = mathAnswer, selectedRange() == NSRange(location: answer.at, length: 0) {
+            mathAnswer = nil
+            insertText(answer.text, replacementRange: selectedRange())
+            return
+        }
         super.insertTab(sender)
         onDidInsertText?()
     }
@@ -742,3 +1026,4 @@ extension NSAttributedString.Key {
 final class NudgeButton: NSButton {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
+

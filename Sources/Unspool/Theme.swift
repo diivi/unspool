@@ -26,6 +26,18 @@ enum Theme {
     static let selection = dynamic(gray(0.93), gray(0.16))
     static let divider = dynamic(gray(0.9), gray(0.18))
 
+    // MARK: Highlights (Format › Highlight)
+
+    static let highlightColors = ["yellow", "pink", "green", "blue", "purple"]
+    private static let highlights: [String: NSColor] = [
+        "yellow": dynamic(NSColor(srgbRed: 1, green: 0.86, blue: 0.2, alpha: 0.45), NSColor(srgbRed: 0.95, green: 0.78, blue: 0.1, alpha: 0.32)),
+        "pink": dynamic(NSColor(srgbRed: 1, green: 0.45, blue: 0.65, alpha: 0.3), NSColor(srgbRed: 1, green: 0.4, blue: 0.62, alpha: 0.3)),
+        "green": dynamic(NSColor(srgbRed: 0.3, green: 0.85, blue: 0.5, alpha: 0.3), NSColor(srgbRed: 0.25, green: 0.8, blue: 0.45, alpha: 0.28)),
+        "blue": dynamic(NSColor(srgbRed: 0.3, green: 0.6, blue: 1, alpha: 0.28), NSColor(srgbRed: 0.35, green: 0.6, blue: 1, alpha: 0.32)),
+        "purple": dynamic(NSColor(srgbRed: 0.65, green: 0.45, blue: 1, alpha: 0.28), NSColor(srgbRed: 0.65, green: 0.45, blue: 1, alpha: 0.34)),
+    ]
+    static func highlight(_ name: String) -> NSColor { highlights[name.lowercased()] ?? highlights["yellow"]! }
+
     // MARK: Accent
 
     /// The accents Settings offers for #tags (and anything tag-like added later): setting value,

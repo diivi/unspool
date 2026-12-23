@@ -12,6 +12,15 @@ enum AttachmentCells {
            let cell = ImageAttachmentCell(url: url, attachment: attachment) {
             return cell
         }
+        if VideoAttachmentCell.extensions.contains(ext), FileManager.default.fileExists(atPath: url.path) {
+            return VideoAttachmentCell(url: url, attachment: attachment)
+        }
+        if ext == "pdf", FileManager.default.fileExists(atPath: url.path) {
+            return PDFAttachmentCell(url: url, attachment: attachment)
+        }
+        if AudioAttachmentCell.extensions.contains(ext), FileManager.default.fileExists(atPath: url.path) {
+            return AudioAttachmentCell(url: url, name: name, attachment: attachment)
+        }
         return FileAttachmentCell(url: url, name: name)
     }
 }

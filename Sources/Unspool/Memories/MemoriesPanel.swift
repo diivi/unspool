@@ -419,6 +419,7 @@ final class PhotoStrip: NSScrollView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         for asset in assets {
             let thumb = PhotoThumb(side: Self.side) { onPick(asset) }
+            if asset.mediaType == .video { thumb.markVideo(seconds: asset.duration) }
             stack.addArrangedSubview(thumb)
             PhotoSource.thumbnail(asset, side: Self.side) { [weak thumb] image in thumb?.image = image }
         }
@@ -460,6 +461,23 @@ final class PhotoThumb: NSView {
         widthAnchor.constraint(equalToConstant: side).isActive = true
         heightAnchor.constraint(equalToConstant: side).isActive = true
         toolTip = "Add this photo"
+    }
+
+    /// A video: its length in the corner, like Photos.
+    func markVideo(seconds: TimeInterval) {
+        toolTip = "Add this video"
+        let s = Int(seconds.rounded())
+        let label = NSTextField(labelWithString: String(format: "%d:%02d", s / 60, s % 60))
+        label.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        label.textColor = .white
+        label.wantsLayer = true
+        label.shadow = { let sh = NSShadow(); sh.shadowBlurRadius = 3; sh.shadowColor = .black; return sh }()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError() }

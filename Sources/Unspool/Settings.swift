@@ -26,6 +26,17 @@ enum Settings {
     /// The writing's size, for every note (markdown can't store a size per word).
     static let fontSizes: [CGFloat] = [16, 18, 20, 22, 24, 26]
 
+    /// Folded headings per note (its file path → the headings' lines), so folds survive reopening.
+    static func folds(for path: String) -> [String] {
+        (d.dictionary(forKey: "foldedHeadings") as? [String: [String]])?[path] ?? []
+    }
+
+    static func setFolds(_ lines: [String], for path: String) {
+        var all = d.dictionary(forKey: "foldedHeadings") as? [String: [String]] ?? [:]
+        all[path] = lines.isEmpty ? nil : lines
+        d.set(all, forKey: "foldedHeadings")
+    }
+
     /// Always one of `fontSizes` (a size from the short-lived zoom levels snaps to the nearest).
     static var fontSize: CGFloat {
         get {

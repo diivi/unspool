@@ -29,7 +29,13 @@ enum DocumentCodec {
     static func attributed(fromMarkdown body: String, vault: Vault, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let out = NSMutableAttributedString(string: body, attributes: attributes)
         var swaps: [(NSRange, NSAttributedString)] = []
-        for link in LinkParser.links(in: body) where link.isEmbed && Vault.isAttachmentName(link.target) {
+        let (galleries, inGallery) = galleryLines(in: body)
+        for (range, names) in galleries {
+            let g = NSMutableAttributedString(attachment: GalleryAttachment(names: names, vault: vault))
+            g.addAttributes(attributes, range: NSRange(location: 0, length: g.length))
+            swaps.append((range, g))
+        }
+        for link in LinkParser.links(in: body) where link.isEmbed && Vault.isAttachmentName(link.target) && !inGallery.contains(link.range.location) {
             swaps.append((link.range, attachmentString(name: link.target, width: width(from: link.alias), vault: vault, attributes: attributes)))
         }
         for (range, song) in Song.lines(in: body) {
@@ -46,6 +52,29 @@ enum DocumentCodec {
             out.replaceCharacters(in: range, with: replacement)
         }
         return out
+    }
+
+    /// Lines holding nothing but two or more picture embeds: each becomes one gallery. Returns the
+    /// galleries (from the first embed to the last) and where the embeds in them start.
+    static func galleryLines(in body: String) -> ([(NSRange, [String])], Set<Int>) {
+        let ns = body as NSString
+        var byLine: [Int: [WikiLink]] = [:]
+        for link in LinkParser.links(in: body) where link.isEmbed && Vault.isAttachmentName(link.target) {
+            byLine[ns.lineRange(for: NSRange(location: link.range.location, length: 0)).location, default: []].append(link)
+        }
+        var out: [(NSRange, [String])] = []
+        var taken = Set<Int>()
+        for (start, links) in byLine where links.count >= 2 {
+            guard links.allSatisfy({ AttachmentCells.imageExtensions.contains(($0.target as NSString).pathExtension.lowercased()) }) else { continue }
+            var line = ns.substring(with: ns.lineRange(for: NSRange(location: start, length: 0)))
+            for l in links { line = line.replacingOccurrences(of: ns.substring(with: l.range), with: "") }
+            guard line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let sorted = links.sorted { $0.range.location < $1.range.location }
+            let range = NSRange(location: sorted[0].range.location, length: NSMaxRange(sorted.last!.range) - sorted[0].range.location)
+            out.append((range, sorted.map(\.target)))
+            taken.formUnion(sorted.map(\.range.location))
+        }
+        return (out, taken)
     }
 
     static func songString(_ song: Song, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
@@ -81,6 +110,8 @@ enum DocumentCodec {
         s.enumerateAttribute(.attachment, in: r) { value, sub, _ in
             if let a = value as? UnspoolAttachment {
                 out += String(repeating: a.markdown, count: sub.length)
+            } else if let a = value as? GalleryAttachment {
+                out += String(repeating: a.markdown, count: sub.length)
             } else if let a = value as? SongAttachment {
                 out += String(repeating: a.markdown, count: sub.length)
             } else if let a = value as? PlaceAttachment {
@@ -98,6 +129,7 @@ enum DocumentCodec {
         var names = Set<String>()
         s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length)) { value, _, _ in
             if let a = value as? UnspoolAttachment { names.insert(a.name) }
+            if let a = value as? GalleryAttachment { names.formUnion(a.names) }
         }
         return names
     }

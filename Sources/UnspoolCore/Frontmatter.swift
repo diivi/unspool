@@ -21,6 +21,17 @@ public struct Frontmatter: Equatable, Sendable {
     }
 }
 
+extension Frontmatter {
+    /// `pinned: true`: kept at the top of the list.
+    public var isPinned: Bool {
+        get { otherLines.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "pinned: true" } }
+        set {
+            otherLines.removeAll { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("pinned:") }
+            if newValue { otherLines.append("pinned: true") }
+        }
+    }
+}
+
 public enum FrontmatterCodec {
     /// Splits file contents into its frontmatter (nil when the file has none) and the body.
     public static func split(_ text: String) -> (Frontmatter?, String) {

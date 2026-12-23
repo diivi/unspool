@@ -8,6 +8,13 @@ extension EditorViewController {
     @objc func formatItalic(_ sender: Any?) { toggleWrap("*") }
     @objc func formatStrike(_ sender: Any?) { toggleWrap("~~") }
     @objc func formatCode(_ sender: Any?) { toggleWrap("`") }
+    @objc func formatUnderline(_ sender: Any?) { toggleWrap("<u>", "</u>") }
+    /// Tag: 0 yellow (==text==), then pink, green, blue, purple (<mark class="…">).
+    @objc func formatHighlight(_ sender: Any?) {
+        let tag = (sender as? NSMenuItem)?.tag ?? (sender as? NSButton)?.tag ?? 0
+        let color = Theme.highlightColors[min(max(tag, 0), Theme.highlightColors.count - 1)]
+        if color == "yellow" { toggleWrap("==") } else { toggleWrap("<mark class=\"\(color)\">", "</mark>") }
+    }
     @objc func formatLink(_ sender: Any?) { toggleWrap("[[", "]]") }
 
     /// Tag 1–3: heading level; 0: body text.
@@ -160,7 +167,9 @@ final class FormatBar: NSView {
             divider(),
             symbol("bold", #selector(E.formatBold(_:)), tip: "Bold (⌘B)"),
             symbol("italic", #selector(E.formatItalic(_:)), tip: "Italic (⌘I)"),
+            symbol("underline", #selector(E.formatUnderline(_:)), tip: "Underline (⌘U)"),
             symbol("strikethrough", #selector(E.formatStrike(_:)), tip: "Strikethrough (⌘⇧X)"),
+            symbol("highlighter", #selector(E.formatHighlight(_:)), tip: "Highlight (⌘⇧H)"),
             symbol("chevron.left.forwardslash.chevron.right", #selector(E.formatCode(_:)), tip: "Code (⌘⇧C)"),
             divider(),
             symbol("list.bullet", #selector(E.formatList(_:)), tip: "List (⌘⇧8)"),
